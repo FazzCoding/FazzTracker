@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>FazzTracker</title>
+  <script>
+    (function () {
+      var allowedThemes = {
+        ios_dark: true,
+        clean_paper: true,
+        midnight_ocean: true,
+        matcha_forest: true,
+        espresso_warm: true,
+        nordic_sand: true
+      };
+      try {
+        var cachedTheme = window.localStorage.getItem("fazztracker_theme");
+        var initialTheme = cachedTheme && allowedThemes[cachedTheme] ? cachedTheme : "ios_dark";
+        document.documentElement.setAttribute("data-theme", initialTheme);
+      } catch (_err) {
+        document.documentElement.setAttribute("data-theme", "ios_dark");
+      }
+    })();
+  </script>
+  <link rel="stylesheet" href="/css/tokens.css">
+  <link rel="stylesheet" href="/css/styles.css">
+</head>
+<body>
+  <div class="app-shell">
+    <main id="app-root" aria-live="polite"></main>
+  </div>
+
+  <nav id="bottom-nav-bar" class="bottom-bar" aria-label="Quick actions" hidden>
+    <div class="bottom-bar-inner">
+      <div class="floating-pill">
+        <button type="button" id="btn-jump-today" class="floating-btn floating-btn-today">
+          Today
+        </button>
+      </div>
+      <div class="floating-pill">
+        <button type="button" id="btn-open-manage" class="floating-btn">
+          Manage Habits
+        </button>
+        <span class="floating-divider" aria-hidden="true"></span>
+        <button type="button" id="btn-open-presets" class="floating-btn">
+          Presets
+        </button>
+        <span class="floating-divider" aria-hidden="true"></span>
+        <button
+          type="button"
+          id="btn-open-account"
+          class="profile-avatar-btn"
+          aria-label="Account and settings"
+          title="Account and settings"
+        >
+          <span id="profile-initial-label">F</span>
+        </button>
+      </div>
+    </div>
+  </nav>
+
+  <div id="habit-modal-backdrop" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="habit-modal-title" hidden>
+    <div class="modal-panel">
+      <div class="modal-header">
+        <h2 id="habit-modal-title" class="modal-title">Manage Habits &amp; Starter Presets</h2>
+        <button type="button" id="btn-close-modal" class="btn-secondary" aria-label="Close modal">
+          Done
+        </button>
+      </div>
+      <div id="habit-modal-body" class="modal-body"></div>
+    </div>
+  </div>
+
+  <div id="account-modal-backdrop" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="account-modal-title" hidden>
+    <div class="modal-panel modal-panel-compact">
+      <div class="modal-header">
+        <h2 id="account-modal-title" class="modal-title">Account &amp; Settings</h2>
+        <button type="button" id="btn-close-account-modal" class="btn-secondary" aria-label="Close account modal">
+          Done
+        </button>
+      </div>
+      <div id="account-modal-body" class="modal-body"></div>
+    </div>
+  </div>
+
+  <div id="toast-banner" class="toast-banner" role="status" aria-live="polite" hidden></div>
+
+  <script type="module" src="/js/app.js"></script>
+</body>
+</html>
