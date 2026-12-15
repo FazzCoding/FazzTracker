@@ -86,3 +86,15 @@ def get_current_user(
         )
 
     return authenticated_user
+
+
+def is_demo_user(user: User) -> bool:
+    return user.email.strip().lower() == settings.guest_user_email.lower()
+
+
+def assert_not_demo_write(current_user: User) -> None:
+    if is_demo_user(current_user):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Demo sandbox changes are not saved to the server",
+        )

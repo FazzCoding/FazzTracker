@@ -27,43 +27,182 @@
   <link rel="stylesheet" href="/css/styles.css">
 </head>
 <body>
-  <div class="app-shell">
-    <main id="app-root" aria-live="polite"></main>
-  </div>
+  <header id="mobile-top-bar" class="mobile-top-bar" hidden>
+    <div class="mobile-brand-group">
+      <span class="brand-wordmark">FazzTracker</span>
+      <span id="mobile-role-badge" class="shell-role-badge" hidden></span>
+    </div>
+    <button
+      type="button"
+      id="btn-mobile-account"
+      class="mobile-account-btn"
+      aria-label="Account and settings"
+      title="Account and settings"
+    >
+      <span id="mobile-account-initial" class="shell-avatar-circle">F</span>
+      <span id="mobile-account-name" class="mobile-account-name">Account</span>
+    </button>
+  </header>
 
-  <nav id="bottom-nav-bar" class="bottom-bar" aria-label="Quick actions" hidden>
-    <div class="bottom-bar-inner">
-      <div class="floating-pill">
-        <button type="button" id="btn-jump-today" class="floating-btn floating-btn-today">
-          Today
-        </button>
+  <div id="app-layout" class="app-layout is-unauthenticated">
+    <aside id="app-sidebar" class="app-sidebar" aria-label="Primary navigation" hidden>
+      <div class="sidebar-brand">
+        <span class="brand-wordmark">FazzTracker</span>
+        <span id="sidebar-role-badge" class="shell-role-badge" hidden></span>
       </div>
-      <div class="floating-pill">
-        <button type="button" id="btn-open-manage" class="floating-btn">
-          Manage Habits
-        </button>
-        <span class="floating-divider" aria-hidden="true"></span>
-        <button type="button" id="btn-open-presets" class="floating-btn">
-          Presets
-        </button>
-        <span class="floating-divider" aria-hidden="true"></span>
+
+      <div class="sidebar-nav-section">
+        <div class="sidebar-section-label">Views</div>
+        <nav class="sidebar-nav-list" aria-label="Calendar views">
+          <button type="button" class="sidebar-nav-btn" data-shell-nav="today">
+            <svg width="17" height="17" viewBox="0 0 18 18" fill="none" aria-hidden="true">
+              <rect x="2.5" y="3.5" width="13" height="12" rx="2.2" stroke="currentColor" stroke-width="1.5"/>
+              <path d="M2.5 7H15.5M6 2V4.5M12 2V4.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+              <path d="M6.4 11.2L8.2 13L11.8 9.4" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+            <span>Today</span>
+          </button>
+
+          <button type="button" class="sidebar-nav-btn" data-shell-nav="weekly">
+            <svg width="17" height="17" viewBox="0 0 18 18" fill="none" aria-hidden="true">
+              <path d="M2.5 13.5L6.5 9.5L9.8 11.5L15.5 5.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+              <path d="M2.5 15.5H15.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+            </svg>
+            <span>Weekly Matrix</span>
+          </button>
+
+          <button type="button" class="sidebar-nav-btn" data-shell-nav="month">
+            <svg width="17" height="17" viewBox="0 0 18 18" fill="none" aria-hidden="true">
+              <rect x="2.5" y="3.5" width="13" height="12" rx="2.2" stroke="currentColor" stroke-width="1.5"/>
+              <path d="M2.5 7H15.5M6 2V4.5M12 2V4.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+              <circle cx="6.5" cy="10" r="1" fill="currentColor"/>
+              <circle cx="9" cy="10" r="1" fill="currentColor"/>
+              <circle cx="11.5" cy="10" r="1" fill="currentColor"/>
+              <circle cx="6.5" cy="12.7" r="1" fill="currentColor"/>
+              <circle cx="9" cy="12.7" r="1" fill="currentColor"/>
+            </svg>
+            <span>Monthly</span>
+          </button>
+
+          <button type="button" class="sidebar-nav-btn" data-shell-nav="year">
+            <svg width="17" height="17" viewBox="0 0 18 18" fill="none" aria-hidden="true">
+              <rect x="2.5" y="2.5" width="5.5" height="5.5" rx="1.3" stroke="currentColor" stroke-width="1.5"/>
+              <rect x="10" y="2.5" width="5.5" height="5.5" rx="1.3" stroke="currentColor" stroke-width="1.5"/>
+              <rect x="2.5" y="10" width="5.5" height="5.5" rx="1.3" stroke="currentColor" stroke-width="1.5"/>
+              <rect x="10" y="10" width="5.5" height="5.5" rx="1.3" stroke="currentColor" stroke-width="1.5"/>
+            </svg>
+            <span>Year Overview</span>
+          </button>
+        </nav>
+      </div>
+
+      <div class="sidebar-nav-section">
+        <div class="sidebar-section-label">Manage</div>
+        <div class="sidebar-nav-list">
+          <button type="button" class="sidebar-nav-btn" data-shell-action="open-habits-modal">
+            <svg width="17" height="17" viewBox="0 0 18 18" fill="none" aria-hidden="true">
+              <path d="M3 5H11.5M3 9H15M3 13H11.5M14 3.5V6.5M12.5 5H15.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+            </svg>
+            <span>Habits &amp; Presets</span>
+            <span id="sidebar-habits-count" class="sidebar-count-badge">0</span>
+          </button>
+        </div>
+      </div>
+
+      <div class="sidebar-footer">
         <button
           type="button"
-          id="btn-open-account"
-          class="profile-avatar-btn"
-          aria-label="Account and settings"
-          title="Account and settings"
+          id="btn-sidebar-account"
+          class="sidebar-account-card"
+          aria-label="Open account and settings"
         >
-          <span id="profile-initial-label">F</span>
+          <span id="sidebar-account-initial" class="shell-avatar-circle">F</span>
+          <span class="sidebar-account-meta">
+            <span id="sidebar-account-name" class="sidebar-account-name">Account</span>
+            <span id="sidebar-account-sub" class="sidebar-account-sub">Account &amp; Settings</span>
+          </span>
         </button>
       </div>
+    </aside>
+
+    <div id="app-workspace" class="app-workspace">
+      <div id="app-main-column" class="app-main-column">
+        <div id="demo-sandbox-banner" class="demo-sandbox-banner" role="region" aria-label="Demo sandbox notice" hidden>
+          <div class="demo-sandbox-info">
+            <span class="demo-sandbox-badge">Demo Sandbox</span>
+            <span class="demo-sandbox-sep" aria-hidden="true">&mdash;</span>
+            <span class="demo-sandbox-message">Try anything freely; changes reset on refresh</span>
+          </div>
+          <div class="demo-sandbox-actions">
+            <button type="button" id="btn-demo-reset" class="btn-secondary btn-demo-action">
+              Reset Sandbox
+            </button>
+            <button type="button" id="btn-demo-register" class="btn-primary btn-demo-action">
+              Create Account
+            </button>
+          </div>
+        </div>
+
+        <main id="app-root" aria-live="polite"></main>
+      </div>
+
+      <aside id="today-glance-panel" class="today-glance-panel" aria-label="Today at a glance" hidden></aside>
     </div>
+  </div>
+
+  <nav id="mobile-bottom-nav" class="mobile-bottom-nav" aria-label="Primary mobile navigation" hidden>
+    <button type="button" class="mobile-nav-btn" data-shell-nav="today">
+      <svg width="18" height="18" viewBox="0 0 18 18" fill="none" aria-hidden="true">
+        <rect x="2.5" y="3.5" width="13" height="12" rx="2.2" stroke="currentColor" stroke-width="1.5"/>
+        <path d="M2.5 7H15.5" stroke="currentColor" stroke-width="1.5"/>
+        <path d="M6.4 11.2L8.2 13L11.8 9.4" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+      </svg>
+      <span>Today</span>
+    </button>
+
+    <button type="button" class="mobile-nav-btn" data-shell-nav="weekly">
+      <svg width="18" height="18" viewBox="0 0 18 18" fill="none" aria-hidden="true">
+        <path d="M2.5 13.5L6.5 9.5L9.8 11.5L15.5 5.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+        <path d="M2.5 15.5H15.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+      </svg>
+      <span>Weekly</span>
+    </button>
+
+    <button type="button" class="mobile-nav-btn" data-shell-nav="month">
+      <svg width="18" height="18" viewBox="0 0 18 18" fill="none" aria-hidden="true">
+        <rect x="2.5" y="3.5" width="13" height="12" rx="2.2" stroke="currentColor" stroke-width="1.5"/>
+        <path d="M2.5 7H15.5" stroke="currentColor" stroke-width="1.5"/>
+        <circle cx="6.5" cy="10.5" r="1" fill="currentColor"/>
+        <circle cx="9" cy="10.5" r="1" fill="currentColor"/>
+        <circle cx="11.5" cy="10.5" r="1" fill="currentColor"/>
+      </svg>
+      <span>Month</span>
+    </button>
+
+    <button type="button" class="mobile-nav-btn" data-shell-nav="year">
+      <svg width="18" height="18" viewBox="0 0 18 18" fill="none" aria-hidden="true">
+        <rect x="2.5" y="2.5" width="5.5" height="5.5" rx="1.3" stroke="currentColor" stroke-width="1.5"/>
+        <rect x="10" y="2.5" width="5.5" height="5.5" rx="1.3" stroke="currentColor" stroke-width="1.5"/>
+        <rect x="2.5" y="10" width="5.5" height="5.5" rx="1.3" stroke="currentColor" stroke-width="1.5"/>
+        <rect x="10" y="10" width="5.5" height="5.5" rx="1.3" stroke="currentColor" stroke-width="1.5"/>
+      </svg>
+      <span>Year</span>
+    </button>
+
+    <button type="button" class="mobile-nav-btn" data-shell-action="open-habits-modal">
+      <svg width="18" height="18" viewBox="0 0 18 18" fill="none" aria-hidden="true">
+        <path d="M3 5H11.5M3 9H15M3 13H11.5M14 3.5V6.5M12.5 5H15.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+      </svg>
+      <span>Habits</span>
+    </button>
   </nav>
+
+  <aside id="focus-timer-widget" class="focus-timer-widget" aria-label="Focus timer" hidden></aside>
 
   <div id="habit-modal-backdrop" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="habit-modal-title" hidden>
     <div class="modal-panel">
       <div class="modal-header">
-        <h2 id="habit-modal-title" class="modal-title">Manage Habits &amp; Starter Presets</h2>
+        <h2 id="habit-modal-title" class="modal-title">Habits &amp; Presets</h2>
         <button type="button" id="btn-close-modal" class="btn-secondary" aria-label="Close modal">
           Done
         </button>
@@ -73,7 +212,7 @@
   </div>
 
   <div id="account-modal-backdrop" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="account-modal-title" hidden>
-    <div class="modal-panel modal-panel-compact">
+    <div id="account-modal-panel" class="modal-panel modal-panel-compact">
       <div class="modal-header">
         <h2 id="account-modal-title" class="modal-title">Account &amp; Settings</h2>
         <button type="button" id="btn-close-account-modal" class="btn-secondary" aria-label="Close account modal">

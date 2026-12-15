@@ -1,12 +1,14 @@
 from datetime import date, datetime
 from typing import Literal, Optional
 
-from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator, model_validator
 
+from app.config import settings
 from app.services.timezone_utils import is_valid_iana_timezone
 
 PresetKey = Literal["daily_essentials", "student_focus", "wellness"]
 CompletionStatus = Literal["none", "partial", "full"]
+RoutineGroup = Literal["morning", "afternoon", "evening", "anytime"]
 ThemeKey = Literal[
     "ios_dark",
     "clean_paper",
@@ -17,6 +19,13 @@ ThemeKey = Literal[
 ]
 
 DEFAULT_SCHEDULE_DAYS: list[int] = [0, 1, 2, 3, 4, 5, 6]
+MONTHLY_SKIP_DATE_LIMIT: int = 2
+ROUTINE_GROUP_ORDER: dict[str, int] = {
+    "morning": 0,
+    "afternoon": 1,
+    "evening": 2,
+    "anytime": 3,
+}
 
 
 def _normalize_optional_text(raw_value: Optional[str]) -> Optional[str]:
@@ -73,6 +82,16 @@ class UserProfileRead(BaseModel):
     auth_provider: str
     theme: str
     timezone: str
+    is_admin: bool = False
+    is_demo: bool = False
+
+    @model_validator(mode="after")
+    def sync_demo_account_flags(self) -> "UserProfileRead":
+        is_demo_account = self.email.strip().lower() == settings.guest_user_email.lower()
+        self.is_demo = is_demo_account
+        if is_demo_account:
+            self.is_admin = False
+        return self
 
 
 class AuthRegisterRequest(BaseModel):
@@ -146,6 +165,10 @@ class UserPreferencesUpdate(BaseModel):
 class HabitCreate(BaseModel):
     name: str = Field(..., min_length=1, max_length=160)
     category: Optional[str] = Field(default=None, max_length=80)
+    routine_group: RoutineGroup = "anytime"
+    sort_order: Optional[int] = Field(default=None, ge=0, le=100000)
+    target_value: int = Field(default=1, ge=1, le=999)
+    target_unit: Optional[str] = Field(default=None, max_length=32)
     schedule_days: list[int] = Field(default_factory=lambda: list(DEFAULT_SCHEDULE_DAYS))
 
     @field_validator("name")
@@ -156,10 +179,10 @@ class HabitCreate(BaseModel):
             raise ValueError("Habit name cannot be blank.")
         return cleaned
 
-    @field_validator("category")
+    @field_validator("category", "target_unit")
     @classmethod
-    def validate_category(cls, raw_category: Optional[str]) -> Optional[str]:
-        return _normalize_optional_text(raw_category)
+    def validate_optional_text_fields(cls, raw_text: Optional[str]) -> Optional[str]:
+        return _normalize_optional_text(raw_text)
 
     @field_validator("schedule_days")
     @classmethod
@@ -170,6 +193,10 @@ class HabitCreate(BaseModel):
 class HabitUpdate(BaseModel):
     name: Optional[str] = Field(default=None, max_length=160)
     category: Optional[str] = Field(default=None, max_length=80)
+    routine_group: Optional[RoutineGroup] = None
+    sort_order: Optional[int] = Field(default=None, ge=0, le=100000)
+    target_value: Optional[int] = Field(default=None, ge=1, le=999)
+    target_unit: Optional[str] = Field(default=None, max_length=32)
     schedule_days: Optional[list[int]] = None
     is_active: Optional[bool] = None
     is_archived: Optional[bool] = None
@@ -184,10 +211,10 @@ class HabitUpdate(BaseModel):
             raise ValueError("Habit name cannot be blank.")
         return cleaned
 
-    @field_validator("category")
+    @field_validator("category", "target_unit")
     @classmethod
-    def validate_category(cls, raw_category: Optional[str]) -> Optional[str]:
-        return _normalize_optional_text(raw_category)
+    def validate_optional_text_fields(cls, raw_text: Optional[str]) -> Optional[str]:
+        return _normalize_optional_text(raw_text)
 
     @field_validator("schedule_days")
     @classmethod
@@ -197,6 +224,15 @@ class HabitUpdate(BaseModel):
         return _validate_schedule_days_list(raw_days)
 
 
+class HabitReorderItem(BaseModel):
+    id: int
+    sort_order: int = Field(..., ge=0, le=100000)
+
+
+class HabitReorderRequest(BaseModel):
+    items: list[HabitReorderItem] = Field(..., min_length=1)
+
+
 class HabitRead(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -204,11 +240,21 @@ class HabitRead(BaseModel):
     user_id: int
     name: str
     category: Optional[str]
+    routine_group: RoutineGroup = "anytime"
+    sort_order: int = 0
+    target_value: int = 1
+    target_unit: Optional[str] = None
     schedule_days: list[int]
     is_active: bool
     is_archived: bool
     archived_at: Optional[date]
     created_at: datetime
+
+    @field_validator("routine_group", mode="before")
+    @classmethod
+    def normalize_orm_routine_group(cls, raw_group: Optional[str]) -> str:
+        cleaned = (raw_group or "anytime").strip().lower()
+        return cleaned if cleaned in ROUTINE_GROUP_ORDER else "anytime"
 
     @field_validator("schedule_days", mode="before")
     @classmethod
@@ -229,9 +275,18 @@ class PresetResponse(BaseModel):
 class LogUpsertRequest(BaseModel):
     habit_id: int
     log_date: date
-    completed: bool
+    completed: Optional[bool] = None
+    progress_value: Optional[int] = Field(default=None, ge=0, le=99999)
+    is_skipped: Optional[bool] = None
     doc_link: Optional[str] = Field(default=None, max_length=500)
     note: Optional[str] = Field(default=None, max_length=2000)
+
+    @field_validator("progress_value", mode="before")
+    @classmethod
+    def reject_boolean_progress(cls, raw_progress: object) -> object:
+        if isinstance(raw_progress, bool):
+            raise ValueError("progress_value must be an integer, not a boolean.")
+        return raw_progress
 
     @field_validator("doc_link", "note")
     @classmethod
@@ -247,6 +302,8 @@ class HabitLogRead(BaseModel):
     habit_id: int
     log_date: date
     completed: bool
+    progress_value: int = 0
+    is_skipped: bool = False
     doc_link: Optional[str]
     note: Optional[str]
 
@@ -256,6 +313,29 @@ class LogUpsertResponse(BaseModel):
     daily_progress_percent: float
     completed_count: int
     total_count: int
+    skips_used_month: int = 0
+    skips_limit_month: int = MONTHLY_SKIP_DATE_LIMIT
+
+
+class DailyCheckinUpsertRequest(BaseModel):
+    mood: Optional[int] = Field(default=None, ge=1, le=5)
+    energy: Optional[int] = Field(default=None, ge=1, le=5)
+
+    @field_validator("mood", "energy", mode="before")
+    @classmethod
+    def reject_boolean_rating(cls, raw_rating: object) -> object:
+        if isinstance(raw_rating, bool):
+            raise ValueError("Rating must be an integer between 1 and 5, or null.")
+        return raw_rating
+
+
+class DailyCheckinRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    checkin_date: date
+    mood: Optional[int] = None
+    energy: Optional[int] = None
+    updated_at: Optional[datetime] = None
 
 
 class MonthProgressSummary(BaseModel):
@@ -289,6 +369,8 @@ class MonthCalendarResponse(BaseModel):
     current_streak: int
     longest_streak: int
     active_habits_count: int
+    skips_used_month: int = 0
+    skips_limit_month: int = MONTHLY_SKIP_DATE_LIMIT
     days: dict[str, DayProgressSummary]
 
 
@@ -296,9 +378,15 @@ class WeeklyHabitProgress(BaseModel):
     habit_id: int
     name: str
     category: Optional[str]
+    routine_group: RoutineGroup = "anytime"
+    sort_order: int = 0
+    target_value: int = 1
+    target_unit: Optional[str] = None
     schedule_days: list[int]
     scheduled_mask: list[bool]
     days: list[bool]
+    day_progress_values: list[int] = Field(default_factory=list)
+    day_skipped_flags: list[bool] = Field(default_factory=list)
     completed_days: int
     total_days: int
     ratio: str
@@ -312,18 +400,58 @@ class WeekCalendarResponse(BaseModel):
     end_date: str
     week_dates: list[str]
     weekly_progress_percent: float
+    skips_used_month: int = 0
+    skips_limit_month: int = MONTHLY_SKIP_DATE_LIMIT
+    daily_summaries: list[DayProgressSummary] = Field(default_factory=list)
     habits: list[WeeklyHabitProgress]
+
+
+class AdminUserRead(BaseModel):
+    id: int
+    name: str
+    email: str
+    auth_provider: str
+    is_admin: bool
+    created_at: datetime
+    habit_count: int
+    log_count: int
+
+
+class AdminDeleteUserResponse(BaseModel):
+    deleted_user_id: int
+    detail: str
+
+
+class AdminResetGuestResponse(BaseModel):
+    email: str
+    habit_count: int
+    log_count: int
+    detail: str
+
+
+class DemoSnapshotResponse(BaseModel):
+    user: UserProfileRead
+    today_date: str
+    habits: list[HabitRead]
+    logs: list[HabitLogRead]
+    checkins: list[DailyCheckinRead] = Field(default_factory=list)
 
 
 class DailyHabitChecklistItem(BaseModel):
     habit_id: int
     name: str
     category: Optional[str]
+    routine_group: RoutineGroup = "anytime"
+    sort_order: int = 0
+    target_value: int = 1
+    target_unit: Optional[str] = None
     schedule_days: list[int]
     is_scheduled: bool
     is_active: bool
     is_archived: bool
     completed: bool
+    progress_value: int = 0
+    is_skipped: bool = False
     doc_link: Optional[str]
     note: Optional[str]
 
@@ -336,4 +464,7 @@ class DayCalendarResponse(BaseModel):
     daily_progress_percent: float
     completed_count: int
     total_count: int
+    skips_used_month: int = 0
+    skips_limit_month: int = MONTHLY_SKIP_DATE_LIMIT
+    checkin: Optional[DailyCheckinRead] = None
     habits: list[DailyHabitChecklistItem]

@@ -42,10 +42,21 @@ class User(Base):
         default="Asia/Jakarta",
         server_default="Asia/Jakarta",
     )
+    is_admin: Mapped[bool] = mapped_column(
+        Boolean,
+        nullable=False,
+        default=False,
+        server_default=false(),
+    )
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=_utc_now)
 
     habits: Mapped[list["Habit"]] = relationship("Habit", back_populates="user", cascade="all, delete-orphan")
     logs: Mapped[list["HabitLog"]] = relationship("HabitLog", back_populates="user", cascade="all, delete-orphan")
+    checkins: Mapped[list["DailyCheckin"]] = relationship(
+        "DailyCheckin",
+        back_populates="user",
+        cascade="all, delete-orphan",
+    )
 
 
 class Habit(Base):
@@ -55,6 +66,25 @@ class Habit(Base):
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
     name: Mapped[str] = mapped_column(String(160), nullable=False)
     category: Mapped[Optional[str]] = mapped_column(String(80), nullable=True)
+    routine_group: Mapped[str] = mapped_column(
+        String(20),
+        nullable=False,
+        default="anytime",
+        server_default="anytime",
+    )
+    sort_order: Mapped[int] = mapped_column(
+        Integer,
+        nullable=False,
+        default=0,
+        server_default="0",
+    )
+    target_value: Mapped[int] = mapped_column(
+        Integer,
+        nullable=False,
+        default=1,
+        server_default="1",
+    )
+    target_unit: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
     schedule_days: Mapped[str] = mapped_column(
         String(20),
         nullable=False,
@@ -86,8 +116,45 @@ class HabitLog(Base):
     habit_id: Mapped[int] = mapped_column(ForeignKey("habits.id", ondelete="CASCADE"), nullable=False, index=True)
     log_date: Mapped[date] = mapped_column(Date, nullable=False, index=True)
     completed: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    progress_value: Mapped[int] = mapped_column(
+        Integer,
+        nullable=False,
+        default=0,
+        server_default="0",
+    )
+    is_skipped: Mapped[bool] = mapped_column(
+        Boolean,
+        nullable=False,
+        default=False,
+        server_default=false(),
+    )
     doc_link: Mapped[Optional[str]] = mapped_column(String(500), nullable=True)
     note: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
 
     user: Mapped["User"] = relationship("User", back_populates="logs")
     habit: Mapped["Habit"] = relationship("Habit", back_populates="logs")
+
+
+class DailyCheckin(Base):
+    __tablename__ = "daily_checkins"
+    __table_args__ = (
+        UniqueConstraint("user_id", "checkin_date", name="uq_daily_checkin_user_date"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    user_id: Mapped[int] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    checkin_date: Mapped[date] = mapped_column(Date, nullable=False, index=True)
+    mood: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    energy: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=_utc_now,
+        onupdate=_utc_now,
+    )
+
+    user: Mapped["User"] = relationship("User", back_populates="checkins")

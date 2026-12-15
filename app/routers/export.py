@@ -86,15 +86,44 @@ def export_habit_logs_csv(
     csv_buffer = io.StringIO()
     csv_buffer.write(UTF8_BOM)
     writer = csv.writer(csv_buffer, lineterminator="\r\n")
-    writer.writerow(["date", "habit_name", "category", "completed", "note", "doc_link"])
+    writer.writerow(
+        [
+            "date",
+            "habit_name",
+            "category",
+            "routine_group",
+            "completed",
+            "is_skipped",
+            "progress_value",
+            "target_value",
+            "target_unit",
+            "note",
+            "doc_link",
+        ]
+    )
 
     for log_entry, habit_entry in rows:
+        target_val = max(1, habit_entry.target_value or 1)
+        is_skipped = bool(log_entry.is_skipped)
+        is_completed = False if is_skipped else bool(log_entry.completed)
+        if is_skipped:
+            resolved_progress = 0
+        elif (log_entry.progress_value or 0) > 0:
+            resolved_progress = int(log_entry.progress_value)
+        else:
+            resolved_progress = target_val if is_completed else 0
+
         writer.writerow(
             [
                 log_entry.log_date.isoformat(),
                 sanitize_csv_field(habit_entry.name),
                 sanitize_csv_field(habit_entry.category),
-                "true" if log_entry.completed else "false",
+                sanitize_csv_field(habit_entry.routine_group or "anytime"),
+                "true" if is_completed else "false",
+                "true" if is_skipped else "false",
+                str(resolved_progress),
+                str(target_val),
+                sanitize_csv_field(habit_entry.target_unit),
                 sanitize_csv_field(log_entry.note),
                 sanitize_csv_field(log_entry.doc_link),
             ]

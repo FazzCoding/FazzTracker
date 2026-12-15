@@ -211,20 +211,24 @@ def calculate_streaks(
     habit_rules: list[HabitScheduleRule],
     completed_by_date: dict[date, set[int]],
     reference_date: date,
+    skipped_by_date: dict[date, set[int]] | None = None,
 ) -> tuple[int, int]:
-    # Rest days (dates where zero habits are due) do not increment or break a streak;
-    # only missed past scheduled days reset running_streak.
+    # Rest days and excused skip dates do not increment or break a streak;
+    # only missed past scheduled days without completions or skips reset running_streak.
     non_empty_completed_dates = [
-        log_day for log_day, completed_ids in completed_by_date.items() if completed_ids
+        log_day
+        for log_day, completed_ids in completed_by_date.items()
+        if completed_ids and log_day <= reference_date
     ]
     if not non_empty_completed_dates:
         return 0, 0
 
     candidate_starts = [min(non_empty_completed_dates)]
     for rule in habit_rules:
-        candidate_starts.append(rule.effective_start_date)
+        if rule.effective_start_date <= reference_date:
+            candidate_starts.append(rule.effective_start_date)
     earliest_date = min(candidate_starts)
-    sweep_end = max(reference_date, max(non_empty_completed_dates))
+    sweep_end = reference_date
 
     running_streak = 0
     longest_streak = 0
@@ -234,16 +238,21 @@ def calculate_streaks(
     while cursor_date <= sweep_end:
         due_ids = get_due_habit_ids_for_date(habit_rules, cursor_date)
         completed_ids = completed_by_date.get(cursor_date, set())
+        skipped_ids = skipped_by_date.get(cursor_date, set()) if skipped_by_date else set()
 
         if cursor_date >= reference_date:
             unarchived_ids = {rule.habit_id for rule in habit_rules if not rule.is_archived}
             completed_ids = completed_ids & unarchived_ids
+            skipped_ids = skipped_ids & unarchived_ids
 
         if due_ids:
             if due_ids & completed_ids:
                 running_streak += 1
                 if running_streak > longest_streak:
                     longest_streak = running_streak
+            elif skipped_ids:
+                # Excused skip freezes running_streak without inflating it.
+                pass
             elif cursor_date < reference_date:
                 running_streak = 0
         elif completed_ids and cursor_date < reference_date:

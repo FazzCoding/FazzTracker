@@ -7,11 +7,13 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 
 from app.config import settings
-from app.database import engine, init_db
+from app.database import SessionLocal, engine, init_db
+from app.routers.admin import router as admin_router
 from app.routers.auth import router as auth_router
 from app.routers.calendar import router as calendar_router
 from app.routers.export import router as export_router
 from app.routers.habits import router as habits_router
+from app.services.admin_seed import ensure_admin_user
 
 logger = logging.getLogger("fazztracker")
 
@@ -24,6 +26,8 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
             "Configure a strong JWT_SECRET_KEY in .env before deploying."
         )
     init_db()
+    with SessionLocal() as db_session:
+        ensure_admin_user(db_session)
     yield
     engine.dispose()
 
@@ -43,6 +47,7 @@ app.add_middleware(
 )
 
 app.include_router(auth_router)
+app.include_router(admin_router)
 app.include_router(habits_router)
 app.include_router(calendar_router)
 app.include_router(export_router)

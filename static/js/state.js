@@ -30,6 +30,16 @@ export const SHORT_MONTH_NAMES = [
 
 export const WEEKDAY_LETTERS = ["S", "M", "T", "W", "T", "F", "S"];
 
+export const SHORT_WEEKDAY_NAMES = [
+  "Sun",
+  "Mon",
+  "Tue",
+  "Wed",
+  "Thu",
+  "Fri",
+  "Sat",
+];
+
 export const FULL_WEEKDAY_NAMES = [
   "Sunday",
   "Monday",
@@ -95,6 +105,12 @@ export function formatSelectedDateHeading(dateString) {
 export function formatShortDayMonth(dateString) {
   const parsedDate = parseLocalIsoDate(dateString);
   return `${parsedDate.getDate()} ${SHORT_MONTH_NAMES[parsedDate.getMonth()]}`;
+}
+
+export function formatShortWeekdayDate(dateString) {
+  const parsedDate = parseLocalIsoDate(dateString);
+  const shortWeekday = SHORT_WEEKDAY_NAMES[parsedDate.getDay()];
+  return `${shortWeekday}, ${parsedDate.getDate()} ${SHORT_MONTH_NAMES[parsedDate.getMonth()]}`;
 }
 
 export function escapeHtml(rawValue) {
@@ -183,14 +199,16 @@ export function getCachedThemePreference() {
   }
 }
 
-export function applyThemePreference(themeKey) {
+export function applyThemePreference(themeKey, { persistToStorage = true } = {}) {
   const resolvedTheme = resolveValidThemeKey(themeKey);
   document.documentElement.setAttribute("data-theme", resolvedTheme);
   appState.activeTheme = resolvedTheme;
-  try {
-    window.localStorage.setItem(THEME_STORAGE_KEY, resolvedTheme);
-  } catch {
-    // Ignore storage write failures in restricted browsing modes.
+  if (persistToStorage) {
+    try {
+      window.localStorage.setItem(THEME_STORAGE_KEY, resolvedTheme);
+    } catch {
+      // Ignore storage write failures in restricted browsing modes.
+    }
   }
   return resolvedTheme;
 }
@@ -238,6 +256,42 @@ export const SCHEDULE_PRESETS = [
   { key: "three_x", label: "3x/wk", days: [0, 2, 4] },
 ];
 
+export const ROUTINE_GROUPS = [
+  { key: "morning", label: "Morning", order: 0 },
+  { key: "afternoon", label: "Afternoon", order: 1 },
+  { key: "evening", label: "Evening", order: 2 },
+  { key: "anytime", label: "Anytime", order: 3 },
+];
+
+export const ROUTINE_ORDER_MAP = {
+  morning: 0,
+  afternoon: 1,
+  evening: 2,
+  anytime: 3,
+};
+
+export function formatRoutineGroupLabel(routineKey) {
+  const normalized = String(routineKey || "anytime").trim().toLowerCase();
+  const found = ROUTINE_GROUPS.find((group) => group.key === normalized);
+  return found ? found.label : "Anytime";
+}
+
+export const MOOD_OPTIONS = [
+  { value: 1, label: "1", hint: "Rough" },
+  { value: 2, label: "2", hint: "Low" },
+  { value: 3, label: "3", hint: "Steady" },
+  { value: 4, label: "4", hint: "Good" },
+  { value: 5, label: "5", hint: "Great" },
+];
+
+export const ENERGY_OPTIONS = [
+  { value: 1, label: "1", hint: "Drained" },
+  { value: 2, label: "2", hint: "Low" },
+  { value: 3, label: "3", hint: "Moderate" },
+  { value: 4, label: "4", hint: "High" },
+  { value: 5, label: "5", hint: "Peak" },
+];
+
 export function formatScheduleSummary(scheduleDays) {
   if (!Array.isArray(scheduleDays) || scheduleDays.length === 0 || scheduleDays.length === 7) {
     return "Every day";
@@ -263,6 +317,83 @@ export function detectBrowserTimezone() {
   }
 }
 
+export const ALL_CATEGORIES_FILTER = "__all__";
+export const UNCATEGORIZED_FILTER = "__uncategorized__";
+
+export function buildCategoryFilterModel(habitsList, requestedFilterKey) {
+  const safeList = Array.isArray(habitsList) ? habitsList : [];
+  const categoryCounts = new Map();
+  let uncategorizedCount = 0;
+
+  for (const item of safeList) {
+    const cleanedCategory = item?.category ? String(item.category).trim() : "";
+    if (cleanedCategory) {
+      categoryCounts.set(cleanedCategory, (categoryCounts.get(cleanedCategory) || 0) + 1);
+    } else {
+      uncategorizedCount += 1;
+    }
+  }
+
+  const sortedCategories = [...categoryCounts.keys()].sort((left, right) =>
+    left.localeCompare(right)
+  );
+
+  if (sortedCategories.length === 0) {
+    return {
+      shouldRenderBar: false,
+      activeFilterKey: ALL_CATEGORIES_FILTER,
+      activeCategoryLabel: null,
+      options: [],
+      matchesHabit: () => true,
+    };
+  }
+
+  const options = [
+    {
+      key: ALL_CATEGORIES_FILTER,
+      label: "All",
+      count: safeList.length,
+    },
+    ...sortedCategories.map((categoryName) => ({
+      key: `cat:${categoryName}`,
+      label: categoryName,
+      count: categoryCounts.get(categoryName) || 0,
+    })),
+  ];
+
+  if (uncategorizedCount > 0) {
+    options.push({
+      key: UNCATEGORIZED_FILTER,
+      label: "Uncategorized",
+      count: uncategorizedCount,
+    });
+  }
+
+  const matchedOption = options.find((opt) => opt.key === requestedFilterKey);
+  const activeFilterKey = matchedOption ? matchedOption.key : ALL_CATEGORIES_FILTER;
+  const activeCategoryLabel =
+    activeFilterKey === ALL_CATEGORIES_FILTER ? null : matchedOption.label;
+
+  const matchesHabit = (habitItem) => {
+    if (activeFilterKey === ALL_CATEGORIES_FILTER) {
+      return true;
+    }
+    const cleanedCategory = habitItem?.category ? String(habitItem.category).trim() : "";
+    if (activeFilterKey === UNCATEGORIZED_FILTER) {
+      return !cleanedCategory;
+    }
+    return `cat:${cleanedCategory}` === activeFilterKey;
+  };
+
+  return {
+    shouldRenderBar: true,
+    activeFilterKey,
+    activeCategoryLabel,
+    options,
+    matchesHabit,
+  };
+}
+
 export function getUserInitial(nameOrEmail) {
   const cleaned = String(nameOrEmail || "").trim();
   return cleaned ? cleaned.charAt(0).toUpperCase() : "U";
@@ -280,12 +411,22 @@ export const appState = {
   selectedYear: initialToday.getFullYear(),
   selectedMonth: initialToday.getMonth() + 1,
   selectedDate: formatLocalIsoDate(initialToday),
+  selectedCategoryFilter: ALL_CATEGORIES_FILTER,
+  activeHabitsCount: 0,
   expandedHabitIds: new Set(),
   isRestDayGroupOpen: false,
   editingHabitId: null,
   confirmDeleteHabitId: null,
   createScheduleDays: [0, 1, 2, 3, 4, 5, 6],
+  createRoutineGroup: "anytime",
+  createHabitType: "checkbox",
+  createTargetValue: 8,
+  createTargetUnit: "",
   editScheduleDays: [0, 1, 2, 3, 4, 5, 6],
+  editRoutineGroup: "anytime",
+  editHabitType: "checkbox",
+  editTargetValue: 8,
+  editTargetUnit: "",
   isModalOpen: false,
   isAccountModalOpen: false,
 };

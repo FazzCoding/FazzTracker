@@ -55,6 +55,8 @@ class Settings:
     cors_origins: tuple[str, ...]
     guest_user_email: str
     guest_user_name: str
+    admin_email: str
+    admin_password: str
 
 
 def build_settings() -> Settings:
@@ -63,10 +65,12 @@ def build_settings() -> Settings:
     is_default_secret = (not raw_jwt_secret) or (
         jwt_secret in {DEFAULT_DEV_JWT_SECRET, "replace-with-a-secure-random-32-byte-secret-key"}
     )
+    admin_email = os.getenv("ADMIN_EMAIL", "").strip().lower()
+    admin_password = os.getenv("ADMIN_PASSWORD", "").strip()
 
     return Settings(
         app_name="FazzTracker",
-        app_version="0.2.0",
+        app_version="0.3.0",
         database_url=resolve_database_url(),
         static_dir=BASE_DIR / "static",
         jwt_secret_key=jwt_secret,
@@ -76,6 +80,8 @@ def build_settings() -> Settings:
         cors_origins=_parse_cors_origins(),
         guest_user_email="demo@fazztracker.app",
         guest_user_name="Demo Guest",
+        admin_email=admin_email,
+        admin_password=admin_password,
     )
 
 

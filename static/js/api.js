@@ -1,3 +1,5 @@
+import { demoSandbox } from "./demoSandbox.js";
+
 const TOKEN_STORAGE_KEY = "fazztracker_access_token";
 
 let unauthorizedCallback = null;
@@ -23,6 +25,7 @@ export function setAuthToken(tokenValue) {
 }
 
 export function clearAuthToken() {
+  demoSandbox.clear();
   setAuthToken(null);
 }
 
@@ -97,85 +100,190 @@ export const api = {
     });
   },
 
-  getMe() {
+  async getMe() {
+    if (demoSandbox.isActive()) {
+      return demoSandbox.getMe();
+    }
     return requestJson("/api/auth/me");
   },
 
-  updatePreferences(payload) {
+  async initDemoSandbox() {
+    const snapshot = await requestJson("/api/auth/demo-snapshot");
+    return demoSandbox.initializeFromSnapshot(snapshot);
+  },
+
+  async resetDemoSandbox() {
+    if (demoSandbox.isActive()) {
+      return demoSandbox.resetToInitialSnapshot();
+    }
+    const snapshot = await requestJson("/api/auth/demo-snapshot");
+    return demoSandbox.initializeFromSnapshot(snapshot);
+  },
+
+  clearDemoSandbox() {
+    demoSandbox.clear();
+  },
+
+  async updatePreferences(payload) {
+    if (demoSandbox.isActive()) {
+      return demoSandbox.updatePreferences(payload);
+    }
     return requestJson("/api/auth/preferences", {
       method: "PATCH",
       body: JSON.stringify(payload),
     });
   },
 
-  getHabits(shouldIncludeArchived = false) {
+  getAdminUsers() {
+    return requestJson("/api/admin/users");
+  },
+
+  deleteAdminUser(userId) {
+    return requestJson(`/api/admin/users/${userId}`, {
+      method: "DELETE",
+    });
+  },
+
+  resetGuestDemo() {
+    return requestJson("/api/admin/reset-guest", {
+      method: "POST",
+    });
+  },
+
+  async getHabits(shouldIncludeArchived = false) {
+    if (demoSandbox.isActive()) {
+      return demoSandbox.getHabits(shouldIncludeArchived);
+    }
     const querySuffix = shouldIncludeArchived ? "?include_archived=true" : "";
     return requestJson(`/api/habits${querySuffix}`);
   },
 
-  createHabit(payload) {
+  async createHabit(payload) {
+    if (demoSandbox.isActive()) {
+      return demoSandbox.createHabit(payload);
+    }
     return requestJson("/api/habits", {
       method: "POST",
       body: JSON.stringify(payload),
     });
   },
 
-  updateHabit(habitId, payload) {
+  async updateHabit(habitId, payload) {
+    if (demoSandbox.isActive()) {
+      return demoSandbox.updateHabit(habitId, payload);
+    }
     return requestJson(`/api/habits/${habitId}`, {
       method: "PATCH",
       body: JSON.stringify(payload),
     });
   },
 
-  archiveHabit(habitId) {
+  async reorderHabits(items) {
+    if (demoSandbox.isActive()) {
+      return demoSandbox.reorderHabits(items);
+    }
+    return requestJson("/api/habits/reorder", {
+      method: "PATCH",
+      body: JSON.stringify(items),
+    });
+  },
+
+  async archiveHabit(habitId) {
+    if (demoSandbox.isActive()) {
+      return demoSandbox.archiveHabit(habitId);
+    }
     return requestJson(`/api/habits/${habitId}/archive`, {
       method: "POST",
     });
   },
 
-  unarchiveHabit(habitId) {
+  async unarchiveHabit(habitId) {
+    if (demoSandbox.isActive()) {
+      return demoSandbox.unarchiveHabit(habitId);
+    }
     return requestJson(`/api/habits/${habitId}/unarchive`, {
       method: "POST",
     });
   },
 
-  deleteHabit(habitId) {
+  async deleteHabit(habitId) {
+    if (demoSandbox.isActive()) {
+      return demoSandbox.deleteHabit(habitId);
+    }
     return requestJson(`/api/habits/${habitId}`, {
       method: "DELETE",
     });
   },
 
-  applyPreset(presetKey) {
+  async applyPreset(presetKey) {
+    if (demoSandbox.isActive()) {
+      return demoSandbox.applyPreset(presetKey);
+    }
     return requestJson("/api/habits/presets", {
       method: "POST",
       body: JSON.stringify({ preset: presetKey }),
     });
   },
 
-  getYearCalendar(year) {
+  async getYearCalendar(year) {
+    if (demoSandbox.isActive()) {
+      return demoSandbox.getYearCalendar(year);
+    }
     return requestJson(`/api/calendar/year/${year}`);
   },
 
-  getMonthCalendar(year, month) {
+  async getMonthCalendar(year, month) {
+    if (demoSandbox.isActive()) {
+      return demoSandbox.getMonthCalendar(year, month);
+    }
     return requestJson(`/api/calendar/month/${year}/${month}`);
   },
 
-  getWeekCalendar(dateString) {
+  async getWeekCalendar(dateString) {
+    if (demoSandbox.isActive()) {
+      return demoSandbox.getWeekCalendar(dateString);
+    }
     return requestJson(`/api/calendar/week/${dateString}`);
   },
 
-  getDayCalendar(dateString) {
+  async getDayCalendar(dateString) {
+    if (demoSandbox.isActive()) {
+      return demoSandbox.getDayCalendar(dateString);
+    }
     return requestJson(`/api/calendar/day/${dateString}`);
   },
 
-  upsertLog(payload) {
+  async upsertLog(payload) {
+    if (demoSandbox.isActive()) {
+      return demoSandbox.upsertLog(payload);
+    }
     return requestJson("/api/logs", {
       method: "PUT",
       body: JSON.stringify(payload),
     });
   },
 
+  async getCheckin(dateString) {
+    if (demoSandbox.isActive()) {
+      return demoSandbox.getCheckin(dateString);
+    }
+    return requestJson(`/api/checkins/${dateString}`);
+  },
+
+  async upsertCheckin(dateString, payload) {
+    if (demoSandbox.isActive()) {
+      return demoSandbox.upsertCheckin(dateString, payload);
+    }
+    return requestJson(`/api/checkins/${dateString}`, {
+      method: "PUT",
+      body: JSON.stringify(payload),
+    });
+  },
+
   async downloadCsvExport({ startDate = null, endDate = null } = {}) {
+    if (demoSandbox.isActive()) {
+      return demoSandbox.downloadCsvExport({ startDate, endDate });
+    }
     const queryParams = new URLSearchParams();
     if (startDate) {
       queryParams.set("start_date", startDate);

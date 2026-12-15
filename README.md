@@ -28,7 +28,9 @@ Personal/FazzTracker/
 │   └── versions/
 │       ├── 0001_phase1_baseline.py
 │       ├── 0002_add_user_theme.py
-│       └── 0003_habit_rules_and_timezone.py
+│       ├── 0003_habit_rules_and_timezone.py
+│       ├── 0004_add_user_is_admin.py
+│       └── 0005_routines_counters_skips_checkins.py
 ├── app/
 │   ├── config.py
 │   ├── database.py
@@ -36,11 +38,13 @@ Personal/FazzTracker/
 │   ├── models.py
 │   ├── schemas.py
 │   ├── routers/
+│   │   ├── admin.py
 │   │   ├── auth.py
 │   │   ├── calendar.py
 │   │   ├── export.py
 │   │   └── habits.py
 │   └── services/
+│       ├── admin_seed.py
 │       ├── analytics.py
 │       ├── guest_seed.py
 │       ├── security.py
@@ -53,6 +57,8 @@ Personal/FazzTracker/
 │   └── js/
 │       ├── api.js
 │       ├── app.js
+│       ├── demoSandbox.js
+│       ├── focusTimer.js
 │       ├── state.js
 │       └── views/
 │           ├── authView.js
@@ -67,6 +73,15 @@ Personal/FazzTracker/
 └── requirements.txt
 ```
 
+## Workspace Layout & Core Capabilities
+
+- **Unified Responsive App Shell:** Fixed left navigation sidebar on desktop (`>= 1024px`) paired with a sticky right **Today at a Glance** panel on wide viewports (`>= 1280px`) during Year and Monthly views, collapsing cleanly into a mobile top header and touch-friendly bottom navigation bar (`< 1024px`).
+- **Routine Groups & Custom Ordering:** Habits organize into `morning`, `afternoon`, `evening`, and `anytime` groups with per-routine ordering (`PATCH /api/habits/reorder`).
+- **Checkbox & Quantitative Counter Habits:** Supports binary habits (`target_value = 1`) and incremental counter habits (`target_value > 1` with custom `target_unit`, e.g. `8 gelas` or `10 halaman`) that mark complete automatically once `progress_value >= target_value`.
+- **Honest Excused Skip (Streak Freeze):** Regular accounts can mark excused skips (`is_skipped = true`) on up to **2 distinct calendar dates per month**. Skipped entries preserve streaks without counting as completed or inflating completion rates.
+- **Daily Mood & Energy Check-in:** 1-to-5 mood and energy reflection widget synced live between **Today at a Glance** and the **Today** checklist.
+- **Category Filter & Built-in Focus Timer:** Horizontally scrollable category filter pills on Today and Weekly Matrix views, plus a persistent floating countdown timer per due habit with optional Web Audio completion chime and 1-tap check-off.
+
 ## Setup & Running Locally
 
 From the workspace root (`D:\ALL CODE`), activate `.venv` and configure your environment inside `Personal/FazzTracker`:
@@ -78,7 +93,7 @@ pip install -r requirements.txt
 Copy-Item .env.example .env
 ```
 
-Edit `.env` to set your `DATABASE_URL` (Neon PostgreSQL or local SQLite) and a strong `JWT_SECRET_KEY`.
+Edit `.env` to set your `DATABASE_URL` (Neon PostgreSQL or local SQLite) and a strong `JWT_SECRET_KEY`. Optionally configure `ADMIN_EMAIL` and `ADMIN_PASSWORD` in `.env` to bootstrap or promote an Admin account on server startup.
 
 Run Alembic database migrations and start the development server:
 
@@ -104,22 +119,32 @@ alembic revision --autogenerate -m "describe_change"
 
 ## API Overview
 
-### Authentication & Profile
-- `POST /api/auth/register` — Register with name, email, and password (8–72 chars); returns JWT + profile.
+### Authentication, Demo Sandbox & Profile
+- `POST /api/auth/register` — Register with name, email, and password (8–72 chars); returns JWT + profile (`is_demo=false`, `is_admin=false`).
 - `POST /api/auth/login` — Authenticate with email and password; returns JWT + profile.
-- `POST /api/auth/guest` — Sign into the demo account (`demo@fazztracker.app`) with auto-seeded sample habits and logs.
-- `GET /api/auth/me` — Fetch the authenticated user profile (`id`, `email`, `name`, `auth_provider`, `theme`, `timezone`).
-- `PATCH /api/auth/preferences` — Update authenticated user `name`, `theme` (6 preset keys), and/or IANA `timezone`.
+- `POST /api/auth/guest` — Sign into the **Unrestricted Demo Sandbox** (`demo@fazztracker.app`, `is_demo=true`, `is_admin=false`). All habit, routine, reorder, counter, excused skip, daily check-in, schedule, archive, theme, and CSV export interactions run strictly in volatile browser JS memory (`static/js/demoSandbox.js`) with date locks lifted across past, present, future, and rest days, and reset to the seeded state on page reload or logout.
+- `GET /api/auth/demo-snapshot` — Read-only snapshot of the seeded demo profile, habits, logs, and daily check-ins (accessible only to the authenticated demo account) used to hydrate the in-memory frontend sandbox.
+- `GET /api/auth/me` — Fetch the authenticated user profile (`id`, `email`, `name`, `auth_provider`, `theme`, `timezone`, `is_admin`, `is_demo`).
+- `PATCH /api/auth/preferences` — Update authenticated user `name`, `theme` (6 preset keys), and/or IANA `timezone` (`403` for the demo account so server data stays immutable).
 
-### Habits, Calendar & Export (Bearer JWT Protected)
-- `GET /api/habits` — List active habits (`?include_archived=true` also returns archived habits).
-- `POST /api/habits`, `PATCH /api/habits/{id}` — Create or update habit `name`, `category`, and `schedule_days` (`0=Mon`..`6=Sun`).
+### Admin Console (Admin Bearer JWT Required)
+- `GET /api/admin/users` — List registered users with role flags, join timestamps, habit counts, and log counts (`403` for non-admins).
+- `DELETE /api/admin/users/{user_id}` — Delete a non-admin user and cascade their habits and logs (self-deletion and admin deletion are blocked).
+- `POST /api/admin/reset-guest` — Wipe and freshly re-seed the `demo@fazztracker.app` guest account on demand.
+
+### Habits, Check-ins, Calendar & Export (Bearer JWT Protected)
+> Server-side mutating routes (`POST`/`PATCH`/`DELETE /api/habits*`, `PUT /api/logs`, `PUT /api/checkins/*`, `PATCH /api/auth/preferences`) enforce a strict no-persistence guard for `demo@fazztracker.app` (`403 Forbidden`), ensuring shared demo data in PostgreSQL cannot be modified even via direct API calls.
+
+- `GET /api/habits` — List active habits ordered by `(routine_group, sort_order, id)` (`?include_archived=true` also returns archived habits).
+- `POST /api/habits`, `PATCH /api/habits/{id}` — Create or update habit `name`, `category`, `routine_group` (`morning` | `afternoon` | `evening` | `anytime`), `sort_order`, `target_value` (`1..999`), `target_unit`, and `schedule_days` (`0=Mon`..`6=Sun`).
+- `PATCH /api/habits/reorder` — Persist updated `sort_order` positions across user habits.
 - `POST /api/habits/{id}/archive` & `POST /api/habits/{id}/unarchive` — Non-destructively archive or restore a habit while preserving historical progress.
 - `DELETE /api/habits/{id}` — Permanently delete a habit and its logs.
 - `POST /api/habits/presets` — Seed non-duplicate starter presets (`daily_essentials`, `student_focus`, `wellness`).
 - `GET /api/calendar/year/{year}` — Yearly completion %, monthly percentages (1–12), and daily completion statuses based on scheduled habits.
-- `GET /api/calendar/month/{year}/{month}` — Monthly completion %, schedule-aware current/longest streak (rest days do not break streaks), and daily summaries.
-- `GET /api/calendar/week/{date_str}` — 7-day Sunday–Saturday habit matrix with scheduled day mask, `due` ratio, `%`, and weekly progress.
-- `GET /api/calendar/day/{date_str}` — Daily habit checklist separating scheduled habits from rest-day habits.
-- `PUT /api/logs` — Upsert a daily habit log `(habit_id, log_date)`. Completion state changes are locked strictly to today in the user's timezone (`403` on past/future dates), while `note` and `doc_link` remain editable on any date.
-- `GET /api/export/csv` — Export authenticated user's habit logs as UTF-8 BOM CSV (`date,habit_name,category,completed,note,doc_link`) with optional `start_date` and `end_date` (`YYYY-MM-DD`) filters and formula-injection sanitization.
+- `GET /api/calendar/month/{year}/{month}` — Monthly completion %, schedule- and skip-aware current/longest streak (rest days and excused skip dates do not break streaks, and skips never inflate completion rates), monthly freeze quota usage, and daily summaries.
+- `GET /api/calendar/week/{date_str}` — 7-day Sunday–Saturday habit matrix with scheduled day mask, counter progress values, excused skip flags, daily completion summaries (powering the aligned inline SVG Weekly Area Chart), `done/due` ratios, per-habit percentages, and overall weekly progress.
+- `GET /api/calendar/day/{date_str}` — Daily habit checklist grouped by routine, monthly freeze quota usage (`skips_used_month`, `skips_limit_month`), and embedded daily `checkin`.
+- `PUT /api/logs` — Upsert a daily habit log `(habit_id, log_date)` supporting `completed`, `progress_value`, `is_skipped` (up to 2 distinct excused dates per month), `note`, and `doc_link`. For regular accounts, `completed`, `progress_value`, and `is_skipped` changes are locked strictly to today in the user's timezone (`403` on past/future dates) while `note` and `doc_link` remain editable on any date. Admin accounts (`is_admin=True`) bypass date locks across past, present, future, and rest days.
+- `GET /api/checkins/{date_str}` & `PUT /api/checkins/{date_str}` — Read or upsert daily `mood` (`1..5 | null`) and `energy` (`1..5 | null`) scores (future dates return `403` for regular users; Admin unrestricted).
+- `GET /api/export/csv` — Export authenticated user's habit logs as UTF-8 BOM CSV (`date,habit_name,category,routine_group,completed,is_skipped,progress_value,target_value,target_unit,note,doc_link`) with optional `start_date` and `end_date` (`YYYY-MM-DD`) filters and formula-injection sanitization.

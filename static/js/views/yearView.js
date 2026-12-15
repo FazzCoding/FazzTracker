@@ -133,10 +133,7 @@ export function renderYearView(containerElement, yearData, handlers) {
         </div>
       </div>
       <div class="top-nav-right">
-        <button type="button" class="nav-pill" data-action="open-manage-modal">
-          Habits (${yearData.active_habits_count})
-        </button>
-        <button type="button" class="icon-pill icon-pill-accent" data-action="open-add-modal" aria-label="Add habit">
+        <button type="button" class="icon-pill icon-pill-accent" data-action="open-add-modal" aria-label="Add habit" title="Habits and presets">
           <svg width="18" height="18" viewBox="0 0 18 18" fill="none" aria-hidden="true">
             <path d="M9 3.75V14.25M3.75 9H14.25" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
           </svg>

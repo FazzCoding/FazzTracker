@@ -101,12 +101,7 @@ export function renderMonthView(containerElement, monthData, handlers) {
             <path d="M6 3.5L10.5 8L6 12.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
           </svg>
         </button>
-        <button type="button" class="icon-pill" data-action="open-presets-modal" aria-label="Manage habits and presets" title="Manage habits and presets">
-          <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-            <path d="M2.5 4.5H13.5M2.5 8H13.5M2.5 11.5H9.5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>
-          </svg>
-        </button>
-        <button type="button" class="icon-pill icon-pill-accent" data-action="open-add-modal" aria-label="Add habit" title="Add habit">
+        <button type="button" class="icon-pill icon-pill-accent" data-action="open-add-modal" aria-label="Add habit" title="Habits and presets">
           <svg width="18" height="18" viewBox="0 0 18 18" fill="none" aria-hidden="true">
             <path d="M9 3.75V14.25M3.75 9H14.25" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
           </svg>
