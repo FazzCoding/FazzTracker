@@ -379,7 +379,7 @@ function renderTodayGlancePanel() {
         `
         : "";
 
-    const rowClasses = ["glance-habit-row"];
+    const rowClasses = ["glance-habit-row", "glance-item"];
     if (isChecked) {
       rowClasses.push("is-completed");
     }
@@ -387,27 +387,35 @@ function renderTodayGlancePanel() {
       rowClasses.push("is-skipped");
     }
 
+    const badgesHtml = `${skippedTag}${categoryTag}`;
+    const hasControls = Boolean(counterHtml || skipBtnHtml || focusBtnHtml);
+
     return `
       <div class="${rowClasses.join(" ")}" data-glance-row="${habitItem.habit_id}">
-        <label class="glance-check-label">
-          <input
-            type="checkbox"
-            class="habit-checkbox glance-checkbox"
-            data-glance-action="toggle-habit"
-            data-habit-id="${habitItem.habit_id}"
-            ${isChecked ? "checked" : ""}
-          >
-          <span class="glance-habit-text">
+        <div class="glance-item-top">
+          <label class="glance-check-label">
+            <input
+              type="checkbox"
+              class="habit-checkbox glance-checkbox"
+              data-glance-action="toggle-habit"
+              data-habit-id="${habitItem.habit_id}"
+              ${isChecked ? "checked" : ""}
+            >
             <span class="glance-habit-name">${escapeHtml(habitItem.name)}</span>
-            ${skippedTag}
-            ${categoryTag}
-          </span>
-        </label>
-        <div class="glance-row-controls">
-          ${counterHtml}
-          ${skipBtnHtml}
-          ${focusBtnHtml}
+          </label>
+          ${badgesHtml ? `<div class="glance-item-badges">${badgesHtml}</div>` : ""}
         </div>
+        ${
+          hasControls
+            ? `
+              <div class="glance-row-controls">
+                ${counterHtml}
+                ${skipBtnHtml}
+                ${focusBtnHtml}
+              </div>
+            `
+            : ""
+        }
       </div>
     `;
   };
