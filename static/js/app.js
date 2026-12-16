@@ -29,6 +29,7 @@ import {
   resolveValidThemeKey,
 } from "./state.js";
 import { focusTimer } from "./focusTimer.js";
+import { dailyReminders } from "./reminders.js";
 import { renderAuthView } from "./views/authView.js";
 import {
   buildDailyCheckinWidgetHtml,
@@ -96,6 +97,9 @@ let activeInsightsSnapshot = null;
 let glanceTodaySnapshot = null;
 let glanceCurrentMonthSnapshot = null;
 const inFlightMatrixCells = new Set();
+const counterSeqByKey = new Map();
+const checkinSeqByKey = new Map();
+const toggleSeqByKey = new Map();
 let cachedModalHabits = [];
 let adminConsoleUsers = [];
 let isLoadingAdminUsers = false;
@@ -103,21 +107,159 @@ let adminUsersError = "";
 let confirmDeleteUserId = null;
 let toastTimerId = null;
 let isAuthSubmitting = false;
+let lastRenderedViewKey = null;
+let activeDayViewRerender = null;
 
-function showToast(messageText, isError = false) {
+function showToast(messageText, isErrorOrOptions = false) {
   if (!toastBanner) {
     return;
   }
-  toastBanner.textContent = messageText;
-  toastBanner.classList.toggle("is-error", isError);
-  toastBanner.hidden = false;
+  const opts =
+    typeof isErrorOrOptions === "object" && isErrorOrOptions !== null
+      ? isErrorOrOptions
+      : { isError: Boolean(isErrorOrOptions) };
+  const isError = Boolean(opts.isError);
+  const actionLabel = opts.actionLabel ? String(opts.actionLabel) : "";
+  const onAction = typeof opts.onAction === "function" ? opts.onAction : null;
+  const duration = Number(opts.duration) > 0 ? Number(opts.duration) : actionLabel ? 5000 : 3000;
 
   if (toastTimerId !== null) {
     window.clearTimeout(toastTimerId);
+    toastTimerId = null;
   }
+
+  toastBanner.classList.toggle("is-error", isError);
+  toastBanner.classList.toggle("has-action", Boolean(actionLabel && onAction));
+
+  if (actionLabel && onAction) {
+    toastBanner.innerHTML = `
+      <span class="toast-message">${escapeHtml(messageText)}</span>
+      <button type="button" class="toast-action-btn">${escapeHtml(actionLabel)}</button>
+    `;
+    const actionBtn = toastBanner.querySelector(".toast-action-btn");
+    let hasTriggered = false;
+    actionBtn?.addEventListener("click", async () => {
+      if (hasTriggered) {
+        return;
+      }
+      hasTriggered = true;
+      actionBtn.disabled = true;
+      if (toastTimerId !== null) {
+        window.clearTimeout(toastTimerId);
+        toastTimerId = null;
+      }
+      toastBanner.hidden = true;
+      await onAction();
+    });
+  } else {
+    toastBanner.textContent = messageText;
+  }
+
+  toastBanner.hidden = false;
   toastTimerId = window.setTimeout(() => {
     toastBanner.hidden = true;
-  }, 3000);
+    toastTimerId = null;
+  }, duration);
+}
+
+function renderSkeletonView(viewType = "default") {
+  if (!appRoot) {
+    return;
+  }
+  if (viewType === "insights") {
+    appRoot.innerHTML = `
+      <div class="skeleton-page" aria-busy="true" aria-label="Loading insights">
+        <div class="skeleton-header">
+          <div class="skeleton skeleton-line is-title"></div>
+          <div class="skeleton skeleton-line is-sub"></div>
+        </div>
+        <div class="skeleton-kpi-row">
+          <div class="skeleton skeleton-block is-kpi"></div>
+          <div class="skeleton skeleton-block is-kpi"></div>
+          <div class="skeleton skeleton-block is-kpi"></div>
+          <div class="skeleton skeleton-block is-kpi"></div>
+        </div>
+        <div class="skeleton skeleton-block is-chart"></div>
+        <div class="skeleton-list">
+          <div class="skeleton skeleton-line is-row"></div>
+          <div class="skeleton skeleton-line is-row"></div>
+          <div class="skeleton skeleton-line is-row"></div>
+        </div>
+      </div>
+    `;
+    return;
+  }
+
+  if (viewType === "year") {
+    appRoot.innerHTML = `
+      <div class="skeleton-page" aria-busy="true" aria-label="Loading year overview">
+        <div class="skeleton-header">
+          <div class="skeleton skeleton-line is-title"></div>
+          <div class="skeleton skeleton-line is-sub"></div>
+        </div>
+        <div class="skeleton-year-grid">
+          <div class="skeleton skeleton-block is-month"></div>
+          <div class="skeleton skeleton-block is-month"></div>
+          <div class="skeleton skeleton-block is-month"></div>
+          <div class="skeleton skeleton-block is-month"></div>
+          <div class="skeleton skeleton-block is-month"></div>
+          <div class="skeleton skeleton-block is-month"></div>
+        </div>
+      </div>
+    `;
+    return;
+  }
+
+  appRoot.innerHTML = `
+    <div class="skeleton-page" aria-busy="true" aria-label="Loading workspace">
+      <div class="skeleton-header">
+        <div class="skeleton skeleton-line is-title"></div>
+        <div class="skeleton skeleton-line is-sub"></div>
+      </div>
+      <div class="skeleton-list">
+        <div class="skeleton-row-item">
+          <div class="skeleton skeleton-circle"></div>
+          <div class="skeleton skeleton-line is-row"></div>
+        </div>
+        <div class="skeleton-row-item">
+          <div class="skeleton skeleton-circle"></div>
+          <div class="skeleton skeleton-line is-row"></div>
+        </div>
+        <div class="skeleton-row-item">
+          <div class="skeleton skeleton-circle"></div>
+          <div class="skeleton skeleton-line is-row"></div>
+        </div>
+        <div class="skeleton-row-item">
+          <div class="skeleton skeleton-circle"></div>
+          <div class="skeleton skeleton-line is-row"></div>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+function getRemainingHabitsByRoutineForToday() {
+  const todayIso = getTodayIsoDate();
+  const sourceSnapshot =
+    activeDaySnapshot && activeDaySnapshot.date === todayIso
+      ? activeDaySnapshot
+      : glanceTodaySnapshot && glanceTodaySnapshot.date === todayIso
+      ? glanceTodaySnapshot
+      : null;
+  if (!sourceSnapshot || !Array.isArray(sourceSnapshot.habits)) {
+    return null;
+  }
+  const counts = { morning: 0, afternoon: 0, evening: 0 };
+  for (const item of sourceSnapshot.habits) {
+    const group = item.routine_group || "anytime";
+    if (!(group in counts)) {
+      continue;
+    }
+    if (item.is_scheduled !== false && !item.completed && !item.is_skipped && !item.is_archived) {
+      counts[group] += 1;
+    }
+  }
+  return counts;
 }
 
 function resolveActiveNavKey() {
@@ -585,6 +727,12 @@ function showUnauthenticatedScreen() {
   glanceTodaySnapshot = null;
   glanceCurrentMonthSnapshot = null;
   inFlightMatrixCells.clear();
+  counterSeqByKey.clear();
+  checkinSeqByKey.clear();
+  toggleSeqByKey.clear();
+  lastRenderedViewKey = null;
+  activeDayViewRerender = null;
+  dailyReminders.stopScheduler();
   adminConsoleUsers = [];
   confirmDeleteUserId = null;
   focusTimer.close();
@@ -678,6 +826,7 @@ async function completeSignIn(authResponse, welcomeMessage) {
   }
 
   await syncBrowserTimezoneSilently();
+  dailyReminders.startScheduler(getRemainingHabitsByRoutineForToday);
   appState.currentView = "year";
   appState.daySubMode = "checklist";
   appState.selectedCategoryFilter = ALL_CATEGORIES_FILTER;
@@ -711,6 +860,11 @@ async function refreshActiveView() {
   syncNavigationChrome();
   focusTimer.refreshViewContext();
 
+  const nextViewKey = resolveActiveNavKey();
+  if (!demoSandbox.isActive() && lastRenderedViewKey !== nextViewKey) {
+    renderSkeletonView(nextViewKey);
+  }
+
   try {
     const todayIso = getTodayIsoDate();
     const parsedToday = parseLocalIsoDate(todayIso);
@@ -742,6 +896,7 @@ async function refreshActiveView() {
           openHabitModal(sectionKey);
         },
       });
+      lastRenderedViewKey = "year";
       renderTodayGlancePanel();
       return;
     }
@@ -781,6 +936,7 @@ async function refreshActiveView() {
       };
 
       renderCurrentInsights();
+      lastRenderedViewKey = "insights";
       return;
     }
 
@@ -821,7 +977,19 @@ async function refreshActiveView() {
               try {
                 await api.archiveHabit(habitId);
                 appState.confirmDeleteHabitId = null;
-                showToast("Habit archived. Historical progress preserved.");
+                showToast("Habit archived. Historical progress preserved.", {
+                  actionLabel: "Undo",
+                  duration: 5000,
+                  async onAction() {
+                    try {
+                      await api.unarchiveHabit(habitId);
+                      showToast("Habit restored to active list.");
+                      await refreshActiveView();
+                    } catch (undoErr) {
+                      showToast(undoErr.message || "Could not restore habit.", true);
+                    }
+                  },
+                });
                 await refreshActiveView();
               } catch (error) {
                 showToast(error.message || "Could not archive habit.", true);
@@ -873,6 +1041,7 @@ async function refreshActiveView() {
       };
 
       renderCurrentHabitsPage();
+      lastRenderedViewKey = "habits";
       return;
     }
 
@@ -923,6 +1092,7 @@ async function refreshActiveView() {
           openHabitModal(sectionKey);
         },
       });
+      lastRenderedViewKey = "month";
       renderTodayGlancePanel();
       return;
     }
@@ -962,6 +1132,7 @@ async function refreshActiveView() {
       };
 
       renderCurrentInsights();
+      lastRenderedViewKey = "insights";
       return;
     }
 
@@ -1002,7 +1173,19 @@ async function refreshActiveView() {
               try {
                 await api.archiveHabit(habitId);
                 appState.confirmDeleteHabitId = null;
-                showToast("Habit archived. Historical progress preserved.");
+                showToast("Habit archived. Historical progress preserved.", {
+                  actionLabel: "Undo",
+                  duration: 5000,
+                  async onAction() {
+                    try {
+                      await api.unarchiveHabit(habitId);
+                      showToast("Habit restored to active list.");
+                      await refreshActiveView();
+                    } catch (undoErr) {
+                      showToast(undoErr.message || "Could not restore habit.", true);
+                    }
+                  },
+                });
                 await refreshActiveView();
               } catch (error) {
                 showToast(error.message || "Could not archive habit.", true);
@@ -1054,6 +1237,7 @@ async function refreshActiveView() {
       };
 
       renderCurrentHabitsPage();
+      lastRenderedViewKey = "habits";
       return;
     }
 
@@ -1108,7 +1292,13 @@ async function refreshActiveView() {
         appState.selectedCategoryFilter = nextFilterKey || ALL_CATEGORIES_FILTER;
         const previousScrollLeft =
           appRoot.querySelector(".weekly-analytics-scroll")?.scrollLeft || 0;
+        activeDayViewRerender = () => {
+      if (appState.currentView === "day") {
         renderDayView(appRoot, buildCurrentDayViewContext(), dayViewHandlers);
+      }
+    };
+    renderDayView(appRoot, buildCurrentDayViewContext(), dayViewHandlers);
+    lastRenderedViewKey = resolveActiveNavKey();
         const nextScrollEl = appRoot.querySelector(".weekly-analytics-scroll");
         if (nextScrollEl && previousScrollLeft > 0) {
           nextScrollEl.scrollLeft = previousScrollLeft;
@@ -1138,7 +1328,13 @@ async function refreshActiveView() {
         ) {
           const previousScrollLeft =
             appRoot.querySelector(".weekly-analytics-scroll")?.scrollLeft || 0;
-          renderDayView(appRoot, buildCurrentDayViewContext(), dayViewHandlers);
+          activeDayViewRerender = () => {
+      if (appState.currentView === "day") {
+        renderDayView(appRoot, buildCurrentDayViewContext(), dayViewHandlers);
+      }
+    };
+    renderDayView(appRoot, buildCurrentDayViewContext(), dayViewHandlers);
+    lastRenderedViewKey = resolveActiveNavKey();
           const nextScrollEl = appRoot.querySelector(".weekly-analytics-scroll");
           if (nextScrollEl && previousScrollLeft > 0) {
             nextScrollEl.scrollLeft = previousScrollLeft;
@@ -1162,7 +1358,13 @@ async function refreshActiveView() {
           appState.expandedHabitIds.add(habitId);
         }
         if (activeDaySnapshot) {
-          renderDayView(appRoot, buildCurrentDayViewContext(), dayViewHandlers);
+          activeDayViewRerender = () => {
+      if (appState.currentView === "day") {
+        renderDayView(appRoot, buildCurrentDayViewContext(), dayViewHandlers);
+      }
+    };
+    renderDayView(appRoot, buildCurrentDayViewContext(), dayViewHandlers);
+    lastRenderedViewKey = resolveActiveNavKey();
         } else {
           refreshActiveView();
         }
@@ -1174,7 +1376,13 @@ async function refreshActiveView() {
       },
     };
 
+    activeDayViewRerender = () => {
+      if (appState.currentView === "day") {
+        renderDayView(appRoot, buildCurrentDayViewContext(), dayViewHandlers);
+      }
+    };
     renderDayView(appRoot, buildCurrentDayViewContext(), dayViewHandlers);
+    lastRenderedViewKey = resolveActiveNavKey();
   } catch (error) {
     if (appState.currentUser) {
       showToast(error.message || "Failed to load calendar data.", true);
@@ -1292,26 +1500,67 @@ async function handleStepHabitCounter(habitId, delta) {
   if (!targetHabit) {
     return;
   }
+  const targetDateIso = appState.selectedDate;
   const targetVal = Math.max(1, Number(targetHabit.target_value) || 1);
-  const currentProgress = targetHabit.is_skipped
+  const previousCompleted = Boolean(targetHabit.completed);
+  const previousSkipped = Boolean(targetHabit.is_skipped);
+  const previousProgress = previousSkipped
     ? 0
-    : Math.max(0, Number(targetHabit.progress_value) || (targetHabit.completed ? targetVal : 0));
-  const nextProgress = Math.max(0, currentProgress + Number(delta));
+    : Math.max(0, Number(targetHabit.progress_value) || (previousCompleted ? targetVal : 0));
+  const nextProgress = Math.max(0, previousProgress + Number(delta));
   const nextCompleted = nextProgress >= targetVal;
+
+  const seqKey = `day:${targetDateIso}:${habitId}`;
+  const opSeq = (counterSeqByKey.get(seqKey) || 0) + 1;
+  counterSeqByKey.set(seqKey, opSeq);
+
+  targetHabit.progress_value = nextProgress;
+  targetHabit.completed = nextCompleted;
+  targetHabit.is_skipped = false;
+
+  const { completedCount, totalCount } = computeOptimisticScheduledTally(
+    activeDaySnapshot.habits
+  );
+  activeDaySnapshot.completed_count = completedCount;
+  activeDaySnapshot.total_count = totalCount;
+  activeDaySnapshot.daily_progress_percent =
+    totalCount > 0 ? Math.round((completedCount / totalCount) * 1000) / 10 : 0;
+
+  focusTimer.syncHabitCompletionState(habitId, targetDateIso, nextCompleted);
+  if (typeof activeDayViewRerender === "function") {
+    activeDayViewRerender();
+  }
 
   try {
     await api.upsertLog({
       habit_id: habitId,
-      log_date: appState.selectedDate,
+      log_date: targetDateIso,
       progress_value: nextProgress,
       is_skipped: false,
     });
-    focusTimer.syncHabitCompletionState(habitId, appState.selectedDate, nextCompleted);
+    if (counterSeqByKey.get(seqKey) !== opSeq) {
+      return;
+    }
     await refreshActiveView();
   } catch (error) {
-    if (appState.currentUser) {
-      showToast(error.message || "Could not update habit counter.", true);
+    if (!appState.currentUser || counterSeqByKey.get(seqKey) !== opSeq) {
+      return;
     }
+    targetHabit.completed = previousCompleted;
+    targetHabit.is_skipped = previousSkipped;
+    targetHabit.progress_value = previousProgress;
+    const reverted = computeOptimisticScheduledTally(activeDaySnapshot.habits);
+    activeDaySnapshot.completed_count = reverted.completedCount;
+    activeDaySnapshot.total_count = reverted.totalCount;
+    activeDaySnapshot.daily_progress_percent =
+      reverted.totalCount > 0
+        ? Math.round((reverted.completedCount / reverted.totalCount) * 1000) / 10
+        : 0;
+    focusTimer.syncHabitCompletionState(habitId, targetDateIso, previousCompleted);
+    if (typeof activeDayViewRerender === "function") {
+      activeDayViewRerender();
+    }
+    showToast(error.message || "Could not update habit counter.", true);
   }
 }
 
@@ -1319,21 +1568,36 @@ async function handleToggleSkipHabit(habitId, shouldSkip) {
   if (!activeDaySnapshot) {
     return;
   }
+  const targetDateIso = appState.selectedDate;
   try {
     await api.upsertLog({
       habit_id: habitId,
-      log_date: appState.selectedDate,
+      log_date: targetDateIso,
       is_skipped: shouldSkip,
       ...(shouldSkip ? { completed: false, progress_value: 0 } : {}),
     });
     if (shouldSkip) {
-      focusTimer.syncHabitCompletionState(habitId, appState.selectedDate, false);
+      focusTimer.syncHabitCompletionState(habitId, targetDateIso, false);
+      showToast("Excused skip applied (streak preserved).", {
+        actionLabel: "Undo",
+        duration: 5000,
+        async onAction() {
+          try {
+            await api.upsertLog({
+              habit_id: habitId,
+              log_date: targetDateIso,
+              is_skipped: false,
+            });
+            showToast("Excused skip undone.");
+            await refreshActiveView();
+          } catch (undoErr) {
+            showToast(undoErr.message || "Could not undo excused skip.", true);
+          }
+        },
+      });
+    } else {
+      showToast("Excused skip cleared.");
     }
-    showToast(
-      shouldSkip
-        ? "Excused skip applied (streak preserved)."
-        : "Excused skip cleared."
-    );
     await refreshActiveView();
   } catch (error) {
     if (appState.currentUser) {
@@ -1365,6 +1629,10 @@ async function handleSelectCheckinScore(targetDateIso, fieldName, clickedScore) 
   const currentVal = Number(sourceCheckin?.[fieldName]) || null;
   const nextVal = currentVal === clickedScore ? null : clickedScore;
 
+  const seqKey = `${targetDateIso}:${fieldName}`;
+  const opSeq = (checkinSeqByKey.get(seqKey) || 0) + 1;
+  checkinSeqByKey.set(seqKey, opSeq);
+
   const optimisticCheckin = {
     checkin_date: targetDateIso,
     mood: sourceCheckin?.mood ?? null,
@@ -1374,6 +1642,9 @@ async function handleSelectCheckinScore(targetDateIso, fieldName, clickedScore) 
 
   if (isDayMatch) {
     activeDaySnapshot.checkin = optimisticCheckin;
+    if (appState.currentView === "day" && appState.daySubMode === "checklist" && typeof activeDayViewRerender === "function") {
+      activeDayViewRerender();
+    }
   }
   if (isGlanceMatch) {
     glanceTodaySnapshot.checkin = optimisticCheckin;
@@ -1384,19 +1655,28 @@ async function handleSelectCheckinScore(targetDateIso, fieldName, clickedScore) 
     const savedCheckin = await api.upsertCheckin(targetDateIso, {
       [fieldName]: nextVal,
     });
+    if (checkinSeqByKey.get(seqKey) !== opSeq) {
+      return;
+    }
     if (isDayMatch && activeDaySnapshot) {
       activeDaySnapshot.checkin = savedCheckin;
+      if (appState.currentView === "day" && appState.daySubMode === "checklist" && typeof activeDayViewRerender === "function") {
+        activeDayViewRerender();
+      }
     }
     if (isGlanceMatch && glanceTodaySnapshot) {
       glanceTodaySnapshot.checkin = savedCheckin;
       renderTodayGlancePanel();
     }
-    if (appState.currentView === "day" && appState.daySubMode === "checklist") {
-      await refreshActiveView();
-    }
   } catch (error) {
+    if (checkinSeqByKey.get(seqKey) !== opSeq) {
+      return;
+    }
     if (isDayMatch && activeDaySnapshot) {
       activeDaySnapshot.checkin = previousDayCheckin;
+      if (appState.currentView === "day" && appState.daySubMode === "checklist" && typeof activeDayViewRerender === "function") {
+        activeDayViewRerender();
+      }
     }
     if (isGlanceMatch && glanceTodaySnapshot) {
       glanceTodaySnapshot.checkin = previousGlanceCheckin;
@@ -1488,11 +1768,32 @@ async function handleGlanceStepCounter(habitId, delta) {
   }
 
   const targetVal = Math.max(1, Number(targetHabit.target_value) || 1);
-  const currentProgress = targetHabit.is_skipped
+  const previousCompleted = Boolean(targetHabit.completed);
+  const previousSkipped = Boolean(targetHabit.is_skipped);
+  const previousProgress = previousSkipped
     ? 0
-    : Math.max(0, Number(targetHabit.progress_value) || (targetHabit.completed ? targetVal : 0));
-  const nextProgress = Math.max(0, currentProgress + Number(delta));
+    : Math.max(0, Number(targetHabit.progress_value) || (previousCompleted ? targetVal : 0));
+  const nextProgress = Math.max(0, previousProgress + Number(delta));
   const nextCompleted = nextProgress >= targetVal;
+
+  const seqKey = `glance:${todayIso}:${habitId}`;
+  const opSeq = (counterSeqByKey.get(seqKey) || 0) + 1;
+  counterSeqByKey.set(seqKey, opSeq);
+
+  targetHabit.progress_value = nextProgress;
+  targetHabit.completed = nextCompleted;
+  targetHabit.is_skipped = false;
+
+  const { completedCount, totalCount } = computeOptimisticScheduledTally(
+    glanceTodaySnapshot.habits
+  );
+  glanceTodaySnapshot.completed_count = completedCount;
+  glanceTodaySnapshot.total_count = totalCount;
+  glanceTodaySnapshot.daily_progress_percent =
+    totalCount > 0 ? Math.round((completedCount / totalCount) * 1000) / 10 : 0;
+
+  renderTodayGlancePanel();
+  focusTimer.syncHabitCompletionState(habitId, todayIso, nextCompleted);
 
   try {
     await api.upsertLog({
@@ -1501,12 +1802,27 @@ async function handleGlanceStepCounter(habitId, delta) {
       progress_value: nextProgress,
       is_skipped: false,
     });
-    focusTimer.syncHabitCompletionState(habitId, todayIso, nextCompleted);
+    if (counterSeqByKey.get(seqKey) !== opSeq) {
+      return;
+    }
     await refreshActiveView();
   } catch (error) {
-    if (appState.currentUser) {
-      showToast(error.message || "Could not update habit counter.", true);
+    if (!appState.currentUser || counterSeqByKey.get(seqKey) !== opSeq) {
+      return;
     }
+    targetHabit.completed = previousCompleted;
+    targetHabit.is_skipped = previousSkipped;
+    targetHabit.progress_value = previousProgress;
+    const reverted = computeOptimisticScheduledTally(glanceTodaySnapshot.habits);
+    glanceTodaySnapshot.completed_count = reverted.completedCount;
+    glanceTodaySnapshot.total_count = reverted.totalCount;
+    glanceTodaySnapshot.daily_progress_percent =
+      reverted.totalCount > 0
+        ? Math.round((reverted.completedCount / reverted.totalCount) * 1000) / 10
+        : 0;
+    renderTodayGlancePanel();
+    focusTimer.syncHabitCompletionState(habitId, todayIso, previousCompleted);
+    showToast(error.message || "Could not update habit counter.", true);
   }
 }
 
@@ -1524,12 +1840,26 @@ async function handleGlanceToggleSkip(habitId, shouldSkip) {
     });
     if (shouldSkip) {
       focusTimer.syncHabitCompletionState(habitId, todayIso, false);
+      showToast("Excused skip applied (streak preserved).", {
+        actionLabel: "Undo",
+        duration: 5000,
+        async onAction() {
+          try {
+            await api.upsertLog({
+              habit_id: habitId,
+              log_date: todayIso,
+              is_skipped: false,
+            });
+            showToast("Excused skip undone.");
+            await refreshActiveView();
+          } catch (undoErr) {
+            showToast(undoErr.message || "Could not undo excused skip.", true);
+          }
+        },
+      });
+    } else {
+      showToast("Excused skip cleared.");
     }
-    showToast(
-      shouldSkip
-        ? "Excused skip applied (streak preserved)."
-        : "Excused skip cleared."
-    );
     await refreshActiveView();
   } catch (error) {
     if (appState.currentUser) {
@@ -2365,6 +2695,89 @@ function buildAccountModalHtml(userProfile) {
       </div>
     `;
 
+  const reminderPerm = dailyReminders.getPermission();
+  const reminderSettings = dailyReminders.getSettings();
+  const reminderBadgeLabel =
+    reminderPerm === "granted"
+      ? "Allowed"
+      : reminderPerm === "denied"
+      ? "Blocked"
+      : reminderPerm === "unsupported"
+      ? "Unsupported"
+      : "Not Enabled";
+
+  const reminderActionHtml =
+    reminderPerm === "unsupported"
+      ? `<p class="settings-demo-note">This browser does not support Web Notifications.</p>`
+      : reminderPerm === "denied"
+      ? `<p class="settings-demo-note">Notifications are blocked in your browser site settings.</p>`
+      : `
+        <div class="settings-backup-actions">
+          ${
+            reminderPerm !== "granted"
+              ? `<button type="button" class="btn-secondary" data-account-action="enable-notifications">Enable Notifications</button>`
+              : `<button type="button" class="btn-secondary" data-account-action="test-reminder">Send Test Reminder</button>`
+          }
+        </div>
+      `;
+
+  const reminderRoutinesHtml = [
+    { key: "morning", label: "Morning" },
+    { key: "afternoon", label: "Afternoon" },
+    { key: "evening", label: "Evening" },
+  ]
+    .map((routine) => {
+      const cfg = reminderSettings.routines[routine.key];
+      return `
+        <div class="reminder-routine-row">
+          <label class="reminder-toggle-label">
+            <input
+              type="checkbox"
+              class="habit-checkbox"
+              data-reminder-routine="${routine.key}"
+              ${cfg.enabled ? "checked" : ""}
+              ${!reminderSettings.enabled ? "disabled" : ""}
+            >
+            <span>${routine.label}</span>
+          </label>
+          <input
+            type="time"
+            class="text-input reminder-time-input"
+            data-reminder-time="${routine.key}"
+            value="${escapeHtml(cfg.time)}"
+            aria-label="${routine.label} reminder time"
+            ${!reminderSettings.enabled || !cfg.enabled ? "disabled" : ""}
+          >
+        </div>
+      `;
+    })
+    .join("");
+
+  const remindersSectionHtml = `
+    <section>
+      <div class="reminder-section-header">
+        <h3 class="modal-section-title">Daily Reminders</h3>
+        <span class="reminder-perm-badge is-${escapeHtml(reminderPerm)}">${reminderBadgeLabel}</span>
+      </div>
+      <div class="settings-form-stack">
+        ${reminderActionHtml}
+        <label class="reminder-master-toggle">
+          <input
+            type="checkbox"
+            id="reminder-master-checkbox"
+            class="habit-checkbox"
+            ${reminderSettings.enabled ? "checked" : ""}
+            ${reminderPerm === "unsupported" ? "disabled" : ""}
+          >
+          <span>Enable daily routine reminders (while app is open)</span>
+        </label>
+        <div class="reminder-routines-list">
+          ${reminderRoutinesHtml}
+        </div>
+      </div>
+    </section>
+  `;
+
   return `
     <section>
       <h3 class="modal-section-title">Signed-In Profile</h3>
@@ -2417,6 +2830,8 @@ function buildAccountModalHtml(userProfile) {
         ${themeCardsHtml}
       </div>
     </section>
+
+    ${remindersSectionHtml}
 
     <section>
       <h3 class="modal-section-title">Backup &amp; Restore</h3>
@@ -2742,6 +3157,39 @@ function bindGlobalShellEvents() {
           true
         );
       }
+      return;
+    }
+
+    const masterReminderCheckbox = event.target.closest("#reminder-master-checkbox");
+    if (masterReminderCheckbox) {
+      dailyReminders.saveSettings({ enabled: masterReminderCheckbox.checked });
+      if (masterReminderCheckbox.checked && dailyReminders.getPermission() === "default") {
+        await dailyReminders.requestPermission();
+      }
+      if (appState.currentUser && appState.isAccountModalOpen) {
+        accountModalBody.innerHTML = buildAccountModalHtml(appState.currentUser);
+      }
+      return;
+    }
+
+    const routineReminderCheckbox = event.target.closest("[data-reminder-routine]");
+    if (routineReminderCheckbox) {
+      const routineKey = routineReminderCheckbox.dataset.reminderRoutine;
+      dailyReminders.saveSettings({
+        routines: { [routineKey]: { enabled: routineReminderCheckbox.checked } },
+      });
+      if (appState.currentUser && appState.isAccountModalOpen) {
+        accountModalBody.innerHTML = buildAccountModalHtml(appState.currentUser);
+      }
+      return;
+    }
+
+    const routineTimeInput = event.target.closest("[data-reminder-time]");
+    if (routineTimeInput) {
+      const routineKey = routineTimeInput.dataset.reminderTime;
+      dailyReminders.saveSettings({
+        routines: { [routineKey]: { time: routineTimeInput.value } },
+      });
     }
   });
 
@@ -2819,6 +3267,30 @@ function bindGlobalShellEvents() {
       } finally {
         actionTarget.disabled = false;
         actionTarget.textContent = originalLabel;
+      }
+      return;
+    }
+
+    if (accountAction === "enable-notifications") {
+      const nextPerm = await dailyReminders.requestPermission();
+      if (nextPerm === "granted") {
+        dailyReminders.saveSettings({ enabled: true });
+        showToast("Browser notifications enabled.");
+      } else if (nextPerm === "denied") {
+        showToast("Notifications were blocked by the browser.", true);
+      }
+      if (appState.currentUser && appState.isAccountModalOpen) {
+        accountModalBody.innerHTML = buildAccountModalHtml(appState.currentUser);
+      }
+      return;
+    }
+
+    if (accountAction === "test-reminder") {
+      const result = dailyReminders.sendTestNotification();
+      if (result.ok) {
+        showToast("Test reminder sent.");
+      } else {
+        showToast(result.reason || "Could not send test reminder.", true);
       }
       return;
     }
@@ -3161,6 +3633,8 @@ async function initializeApplication() {
     return;
   }
 
+  renderSkeletonView("bootstrap");
+
   try {
     const profile = await api.getMe();
     if (profile.is_demo) {
@@ -3172,6 +3646,7 @@ async function initializeApplication() {
       applyThemePreference(profile.theme, { persistToStorage: true });
     }
     await syncBrowserTimezoneSilently();
+    dailyReminders.startScheduler(getRemainingHabitsByRoutineForToday);
     syncNavigationChrome();
     await refreshActiveView();
   } catch {
