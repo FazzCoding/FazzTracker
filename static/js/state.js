@@ -418,6 +418,7 @@ export const appState = {
   selectedDate: formatLocalIsoDate(initialToday),
   selectedCategoryFilter: ALL_CATEGORIES_FILTER,
   selectedInsightsHabitId: null,
+  selectedHabitsRoutineFilter: "all",
   activeHabitsCount: 0,
   expandedHabitIds: new Set(),
   isRestDayGroupOpen: false,

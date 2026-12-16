@@ -16,6 +16,7 @@ const STATIC_SHELL_ASSETS = [
   "/js/views/yearView.js",
   "/js/views/monthView.js",
   "/js/views/dayView.js",
+  "/js/views/habitsView.js",
   "/js/views/insightsView.js",
 ];
 

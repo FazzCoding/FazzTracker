@@ -52,10 +52,14 @@ function buildMiniMonthHtml(year, monthNumber, monthSummary, dayStatuses, todayI
     ? "mini-month-name is-current-month"
     : "mini-month-name";
 
+  const cardClass = isCurrentMonth
+    ? "mini-month-card is-current-month"
+    : "mini-month-card";
+
   return `
     <button
       type="button"
-      class="mini-month-card"
+      class="${cardClass}"
       data-action="open-month"
       data-month="${monthNumber}"
       aria-label="Open ${MONTH_NAMES[monthNumber - 1]} ${year}, ${formatPercentValue(progressValue)} completed"

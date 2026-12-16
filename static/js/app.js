@@ -39,6 +39,7 @@ import {
 import { renderMonthView } from "./views/monthView.js";
 import { renderYearView } from "./views/yearView.js";
 import { renderInsightsView } from "./views/insightsView.js";
+import { renderHabitsView } from "./views/habitsView.js";
 
 const PRESET_CATALOG = [
   {
@@ -81,6 +82,7 @@ const mobileAccountInitial = document.getElementById("mobile-account-initial");
 const mobileAccountName = document.getElementById("mobile-account-name");
 
 const modalBackdrop = document.getElementById("habit-modal-backdrop");
+const modalTitle = document.getElementById("habit-modal-title");
 const modalBody = document.getElementById("habit-modal-body");
 const accountModalBackdrop = document.getElementById("account-modal-backdrop");
 const accountModalPanel = document.getElementById("account-modal-panel");
@@ -126,6 +128,9 @@ function resolveActiveNavKey() {
   }
   if (appState.currentView === "insights") {
     return "insights";
+  }
+  if (appState.currentView === "habits") {
+    return "habits";
   }
   return appState.daySubMode === "weekly" ? "weekly" : "today";
 }
@@ -478,6 +483,17 @@ function renderTodayGlancePanel() {
     true
   );
 
+  const ringRadius = 35;
+  const ringCircumference = 2 * Math.PI * ringRadius;
+  const clampedTodayPct = Math.max(0, Math.min(100, Number(todayPercent) || 0));
+  const ringDashOffset = ringCircumference * (1 - clampedTodayPct / 100);
+  const ringToneClass =
+    clampedTodayPct >= 100
+      ? "is-complete"
+      : clampedTodayPct > 0
+      ? "is-partial"
+      : "is-empty";
+
   todayGlancePanel.innerHTML = `
     <div class="glance-card">
       <div class="glance-header">
@@ -490,21 +506,41 @@ function renderTodayGlancePanel() {
         </button>
       </div>
 
-      <div class="glance-metrics-grid" aria-label="Today summary metrics">
-        <div class="glance-metric-tile">
-          <span class="glance-metric-label">Today</span>
-          <strong id="glance-today-ratio" class="glance-metric-value">${doneCount}/${dueCount}</strong>
-          <span id="glance-today-pct" class="glance-metric-sub">${formatPercentValue(todayPercent)}</span>
+      <div class="glance-summary-hero" aria-label="Today summary metrics">
+        <div class="glance-ring-wrap" aria-label="Today progress ${formatPercentValue(todayPercent)} (${doneCount} of ${dueCount})">
+          <svg class="glance-ring-svg" viewBox="0 0 84 84" aria-hidden="true">
+            <circle class="glance-ring-track" cx="42" cy="42" r="${ringRadius}" />
+            <circle
+              class="glance-ring-fill ${ringToneClass}"
+              cx="42"
+              cy="42"
+              r="${ringRadius}"
+              stroke-dasharray="${ringCircumference.toFixed(2)}"
+              stroke-dashoffset="${ringDashOffset.toFixed(2)}"
+            />
+          </svg>
+          <div class="glance-ring-center">
+            <strong id="glance-today-pct" class="glance-ring-pct">${formatPercentValue(todayPercent)}</strong>
+            <span id="glance-today-ratio" class="glance-ring-ratio">${doneCount}/${dueCount}</span>
+          </div>
         </div>
-        <div class="glance-metric-tile">
-          <span class="glance-metric-label">Streak</span>
-          <strong class="glance-metric-value">${escapeHtml(streakText)}</strong>
-          <span class="glance-metric-sub">Best ${longestStreak}d</span>
-        </div>
-        <div class="glance-metric-tile">
-          <span class="glance-metric-label">${escapeHtml(shortMonthName)} Rate</span>
-          <strong class="glance-metric-value">${formatPercentValue(monthRate)}</strong>
-          <span class="glance-metric-sub">Monthly</span>
+
+        <div class="glance-stats-stack">
+          <div class="glance-stat-row">
+            <span class="glance-stat-label">Streak</span>
+            <div class="glance-stat-values">
+              <strong class="glance-stat-primary">${escapeHtml(streakText)}</strong>
+              <span class="glance-stat-sub">Best ${longestStreak}d</span>
+            </div>
+          </div>
+          <div class="glance-stat-divider" aria-hidden="true"></div>
+          <div class="glance-stat-row">
+            <span class="glance-stat-label">${escapeHtml(shortMonthName)} Rate</span>
+            <div class="glance-stat-values">
+              <strong class="glance-stat-primary">${formatPercentValue(monthRate)}</strong>
+              <span class="glance-stat-sub">Monthly</span>
+            </div>
+          </div>
         </div>
       </div>
 
@@ -727,6 +763,98 @@ async function refreshActiveView() {
       return;
     }
 
+    if (appState.currentView === "habits") {
+      cachedModalHabits = await api.getHabits(true);
+      const activeCount = cachedModalHabits.filter(
+        (item) => !item.is_archived && item.is_active
+      ).length;
+      updateActiveHabitsCountBadge(activeCount);
+
+      const renderCurrentHabitsPage = () => {
+        renderHabitsView(
+          appRoot,
+          {
+            habits: cachedModalHabits,
+            presetsCatalog: PRESET_CATALOG,
+            routineFilter: appState.selectedHabitsRoutineFilter,
+            confirmDeleteHabitId: appState.confirmDeleteHabitId,
+          },
+          {
+            onNewHabit() {
+              openHabitFormModal("create");
+            },
+            onSelectRoutineFilter(nextRoutine) {
+              appState.selectedHabitsRoutineFilter = nextRoutine || "all";
+              renderCurrentHabitsPage();
+            },
+            async onMoveHabit(habitId, direction, buttonEl) {
+              await handleMoveHabitInRoutine(habitId, direction, buttonEl);
+            },
+            onEditHabit(habitId) {
+              const matched = cachedModalHabits.find((item) => item.id === habitId);
+              if (matched) {
+                openHabitFormModal("edit", matched);
+              }
+            },
+            async onArchiveHabit(habitId) {
+              try {
+                await api.archiveHabit(habitId);
+                appState.confirmDeleteHabitId = null;
+                showToast("Habit archived. Historical progress preserved.");
+                await refreshActiveView();
+              } catch (error) {
+                showToast(error.message || "Could not archive habit.", true);
+              }
+            },
+            async onRestoreHabit(habitId) {
+              try {
+                await api.unarchiveHabit(habitId);
+                appState.confirmDeleteHabitId = null;
+                showToast("Habit restored to active list.");
+                await refreshActiveView();
+              } catch (error) {
+                showToast(error.message || "Could not restore habit.", true);
+              }
+            },
+            onPromptDeleteHabit(habitId) {
+              appState.confirmDeleteHabitId = habitId;
+              renderCurrentHabitsPage();
+            },
+            onCancelDeleteHabit() {
+              appState.confirmDeleteHabitId = null;
+              renderCurrentHabitsPage();
+            },
+            async onConfirmDeleteHabit(habitId) {
+              try {
+                await api.deleteHabit(habitId);
+                appState.confirmDeleteHabitId = null;
+                showToast("Habit permanently deleted.");
+                await refreshActiveView();
+              } catch (error) {
+                showToast(error.message || "Could not delete habit.", true);
+              }
+            },
+            async onApplyPreset(presetKey) {
+              try {
+                const result = await api.applyPreset(presetKey);
+                const feedbackMsg =
+                  result.added_count > 0
+                    ? `Added ${result.added_count} starter habit${result.added_count === 1 ? "" : "s"}.`
+                    : "All habits in this preset are already active.";
+                showToast(feedbackMsg);
+                await refreshActiveView();
+              } catch (error) {
+                showToast(error.message || "Could not apply preset.", true);
+              }
+            },
+          }
+        );
+      };
+
+      renderCurrentHabitsPage();
+      return;
+    }
+
     if (appState.currentView === "month") {
       const isViewingCurrentCalendarMonth =
         appState.selectedYear === todayYear && appState.selectedMonth === todayMonth;
@@ -813,6 +941,98 @@ async function refreshActiveView() {
       };
 
       renderCurrentInsights();
+      return;
+    }
+
+    if (appState.currentView === "habits") {
+      cachedModalHabits = await api.getHabits(true);
+      const activeCount = cachedModalHabits.filter(
+        (item) => !item.is_archived && item.is_active
+      ).length;
+      updateActiveHabitsCountBadge(activeCount);
+
+      const renderCurrentHabitsPage = () => {
+        renderHabitsView(
+          appRoot,
+          {
+            habits: cachedModalHabits,
+            presetsCatalog: PRESET_CATALOG,
+            routineFilter: appState.selectedHabitsRoutineFilter,
+            confirmDeleteHabitId: appState.confirmDeleteHabitId,
+          },
+          {
+            onNewHabit() {
+              openHabitFormModal("create");
+            },
+            onSelectRoutineFilter(nextRoutine) {
+              appState.selectedHabitsRoutineFilter = nextRoutine || "all";
+              renderCurrentHabitsPage();
+            },
+            async onMoveHabit(habitId, direction, buttonEl) {
+              await handleMoveHabitInRoutine(habitId, direction, buttonEl);
+            },
+            onEditHabit(habitId) {
+              const matched = cachedModalHabits.find((item) => item.id === habitId);
+              if (matched) {
+                openHabitFormModal("edit", matched);
+              }
+            },
+            async onArchiveHabit(habitId) {
+              try {
+                await api.archiveHabit(habitId);
+                appState.confirmDeleteHabitId = null;
+                showToast("Habit archived. Historical progress preserved.");
+                await refreshActiveView();
+              } catch (error) {
+                showToast(error.message || "Could not archive habit.", true);
+              }
+            },
+            async onRestoreHabit(habitId) {
+              try {
+                await api.unarchiveHabit(habitId);
+                appState.confirmDeleteHabitId = null;
+                showToast("Habit restored to active list.");
+                await refreshActiveView();
+              } catch (error) {
+                showToast(error.message || "Could not restore habit.", true);
+              }
+            },
+            onPromptDeleteHabit(habitId) {
+              appState.confirmDeleteHabitId = habitId;
+              renderCurrentHabitsPage();
+            },
+            onCancelDeleteHabit() {
+              appState.confirmDeleteHabitId = null;
+              renderCurrentHabitsPage();
+            },
+            async onConfirmDeleteHabit(habitId) {
+              try {
+                await api.deleteHabit(habitId);
+                appState.confirmDeleteHabitId = null;
+                showToast("Habit permanently deleted.");
+                await refreshActiveView();
+              } catch (error) {
+                showToast(error.message || "Could not delete habit.", true);
+              }
+            },
+            async onApplyPreset(presetKey) {
+              try {
+                const result = await api.applyPreset(presetKey);
+                const feedbackMsg =
+                  result.added_count > 0
+                    ? `Added ${result.added_count} starter habit${result.added_count === 1 ? "" : "s"}.`
+                    : "All habits in this preset are already active.";
+                showToast(feedbackMsg);
+                await refreshActiveView();
+              } catch (error) {
+                showToast(error.message || "Could not apply preset.", true);
+              }
+            },
+          }
+        );
+      };
+
+      renderCurrentHabitsPage();
       return;
     }
 
@@ -1608,227 +1828,11 @@ function syncHabitTypePickerDom(scopeKey, habitType) {
   }
 }
 
-function buildModalContentHtml(allHabits) {
-  const activeHabits = allHabits.filter((habit) => !habit.is_archived && habit.is_active);
-  const archivedHabits = allHabits.filter((habit) => habit.is_archived || !habit.is_active);
-
-  const activeByRoutine = new Map();
-  for (const habit of activeHabits) {
-    const routineKey = habit.routine_group || "anytime";
-    if (!activeByRoutine.has(routineKey)) {
-      activeByRoutine.set(routineKey, []);
-    }
-    activeByRoutine.get(routineKey).push(habit);
-  }
-
-  const presetsHtml = PRESET_CATALOG.map(
-    (preset) => `
-      <div class="preset-card">
-        <div class="preset-info">
-          <div class="preset-name">${escapeHtml(preset.title)}</div>
-          <div class="preset-items">${escapeHtml(preset.summary)}</div>
-        </div>
-        <button
-          type="button"
-          class="btn-secondary"
-          data-modal-action="apply-preset"
-          data-preset="${preset.key}"
-        >
-          Load
-        </button>
-      </div>
-    `
-  ).join("");
-
-  const activeListHtml =
-    activeHabits.length === 0
-      ? `<div class="manage-item"><span class="preset-items">No active habits yet.</span></div>`
-      : activeHabits
-          .map((habit) => {
-            const isEditing = appState.editingHabitId === habit.id;
-            if (isEditing) {
-              return `
-                <div class="manage-item">
-                  <form class="manage-edit-stack" data-modal-form="edit-habit" data-habit-id="${habit.id}">
-                    <div class="manage-edit-row">
-                      <input
-                        type="text"
-                        name="name"
-                        class="text-input"
-                        required
-                        maxlength="160"
-                        value="${escapeHtml(habit.name)}"
-                        aria-label="Habit name"
-                      >
-                      <input
-                        type="text"
-                        name="category"
-                        class="text-input"
-                        maxlength="80"
-                        placeholder="Category"
-                        value="${escapeHtml(habit.category || "")}"
-                        aria-label="Category"
-                      >
-                    </div>
-                    ${buildRoutineAndGoalFieldsHtml(
-                      "edit",
-                      appState.editRoutineGroup,
-                      appState.editHabitType,
-                      appState.editTargetValue,
-                      appState.editTargetUnit
-                    )}
-                    ${buildScheduleSelectorHtml(appState.editScheduleDays, "edit")}
-                    <div class="details-actions">
-                      <button type="button" class="btn-secondary" data-modal-action="cancel-edit">Cancel</button>
-                      <button type="submit" class="btn-primary">Save Changes</button>
-                    </div>
-                  </form>
-                </div>
-              `;
-            }
-
-            const routineKey = habit.routine_group || "anytime";
-            const routineSiblings = activeByRoutine.get(routineKey) || [habit];
-            const indexInRoutine = routineSiblings.findIndex((item) => item.id === habit.id);
-            const isFirstInRoutine = indexInRoutine <= 0;
-            const isLastInRoutine = indexInRoutine >= routineSiblings.length - 1;
-
-            const routineLabel = formatRoutineGroupLabel(routineKey);
-            const routineTag = `<span class="category-tag routine-badge">${escapeHtml(routineLabel)}</span>`;
-            const categoryTag = habit.category
-              ? `<span class="category-tag">${escapeHtml(habit.category)}</span>`
-              : "";
-            const targetVal = Math.max(1, Number(habit.target_value) || 1);
-            const counterTag =
-              targetVal > 1
-                ? `<span class="category-tag counter-badge">${targetVal}${habit.target_unit ? ` ${escapeHtml(habit.target_unit)}` : "x"}</span>`
-                : "";
-            const scheduleTag = `<span class="category-tag">${escapeHtml(
-              formatScheduleSummary(habit.schedule_days)
-            )}</span>`;
-
-            return `
-              <div class="manage-item">
-                <div class="habit-title-group">
-                  <span class="habit-name">${escapeHtml(habit.name)}</span>
-                  ${routineTag}
-                  ${counterTag}
-                  ${categoryTag}
-                  ${scheduleTag}
-                </div>
-                <div class="habit-actions">
-                  <div class="habit-reorder-btns" role="group" aria-label="Reorder ${escapeHtml(habit.name)} within ${escapeHtml(routineLabel)}">
-                    <button
-                      type="button"
-                      class="btn-reorder-arrow"
-                      data-modal-action="move-habit"
-                      data-habit-id="${habit.id}"
-                      data-direction="-1"
-                      title="${isFirstInRoutine ? `First in ${escapeHtml(routineLabel)}` : "Move up"}"
-                      aria-label="Move ${escapeHtml(habit.name)} up"
-                      ${isFirstInRoutine ? "disabled" : ""}
-                    >&uarr;</button>
-                    <button
-                      type="button"
-                      class="btn-reorder-arrow"
-                      data-modal-action="move-habit"
-                      data-habit-id="${habit.id}"
-                      data-direction="1"
-                      title="${isLastInRoutine ? `Last in ${escapeHtml(routineLabel)}` : "Move down"}"
-                      aria-label="Move ${escapeHtml(habit.name)} down"
-                      ${isLastInRoutine ? "disabled" : ""}
-                    >&darr;</button>
-                  </div>
-                  <button
-                    type="button"
-                    class="btn-secondary"
-                    data-modal-action="start-edit"
-                    data-habit-id="${habit.id}"
-                  >
-                    Edit
-                  </button>
-                  <button
-                    type="button"
-                    class="btn-secondary"
-                    data-modal-action="archive-habit"
-                    data-habit-id="${habit.id}"
-                  >
-                    Archive
-                  </button>
-                </div>
-              </div>
-            `;
-          })
-          .join("");
-
-  const archivedListHtml =
-    archivedHabits.length === 0
-      ? `<div class="manage-item"><span class="preset-items">No archived habits.</span></div>`
-      : archivedHabits
-          .map((habit) => {
-            const isConfirmingDelete = appState.confirmDeleteHabitId === habit.id;
-            const archivedMeta = habit.archived_at
-              ? `Archived on ${habit.archived_at}`
-              : "Archived";
-
-            const actionControlsHtml = isConfirmingDelete
-              ? `
-                <div class="habit-actions">
-                  <button
-                    type="button"
-                    class="btn-danger-ghost"
-                    data-modal-action="confirm-permanent-delete"
-                    data-habit-id="${habit.id}"
-                  >
-                    Confirm Delete
-                  </button>
-                  <button
-                    type="button"
-                    class="btn-secondary"
-                    data-modal-action="cancel-permanent-delete"
-                  >
-                    Cancel
-                  </button>
-                </div>
-              `
-              : `
-                <div class="habit-actions">
-                  <button
-                    type="button"
-                    class="btn-secondary"
-                    data-modal-action="restore-habit"
-                    data-habit-id="${habit.id}"
-                  >
-                    Restore
-                  </button>
-                  <button
-                    type="button"
-                    class="btn-danger-ghost"
-                    data-modal-action="prompt-permanent-delete"
-                    data-habit-id="${habit.id}"
-                  >
-                    Delete Permanently
-                  </button>
-                </div>
-              `;
-
-            return `
-              <div class="manage-item">
-                <div class="preset-info">
-                  <div class="habit-name">${escapeHtml(habit.name)}</div>
-                  <div class="preset-items">${escapeHtml(archivedMeta)}</div>
-                </div>
-                ${actionControlsHtml}
-              </div>
-            `;
-          })
-          .join("");
-
-  return `
-    <section>
-      <h3 class="modal-section-title">Add Custom Habit</h3>
-      <form class="add-habit-stack" data-modal-form="create-habit">
-        <div class="add-habit-form">
+function buildHabitFormModalHtml(mode, habitObj = null) {
+  if (mode === "edit" && habitObj) {
+    return `
+      <form class="manage-edit-stack" data-modal-form="edit-habit" data-habit-id="${habitObj.id}">
+        <div class="manage-edit-row">
           <input
             id="modal-habit-name-input"
             type="text"
@@ -1836,8 +1840,9 @@ function buildModalContentHtml(allHabits) {
             class="text-input"
             required
             maxlength="160"
-            placeholder="Habit name (e.g. Morning Stretch)"
-            aria-label="New habit name"
+            placeholder="Habit name"
+            value="${escapeHtml(habitObj.name)}"
+            aria-label="Habit name"
           >
           <input
             type="text"
@@ -1845,76 +1850,171 @@ function buildModalContentHtml(allHabits) {
             class="text-input"
             maxlength="80"
             placeholder="Category (optional)"
-            aria-label="New habit category"
+            value="${escapeHtml(habitObj.category || "")}"
+            aria-label="Category"
           >
-          <button type="submit" class="btn-primary">Add Habit</button>
         </div>
         ${buildRoutineAndGoalFieldsHtml(
-          "create",
-          appState.createRoutineGroup,
-          appState.createHabitType,
-          appState.createTargetValue,
-          appState.createTargetUnit
+          "edit",
+          appState.editRoutineGroup,
+          appState.editHabitType,
+          appState.editTargetValue,
+          appState.editTargetUnit
         )}
-        ${buildScheduleSelectorHtml(appState.createScheduleDays, "create")}
+        ${buildScheduleSelectorHtml(appState.editScheduleDays, "edit")}
+        <div class="details-actions">
+          <button type="button" class="btn-secondary" data-modal-action="cancel-edit">Cancel</button>
+          <button type="submit" class="btn-primary">Save Changes</button>
+        </div>
       </form>
-    </section>
+    `;
+  }
 
-    <section id="modal-presets-section">
-      <h3 class="modal-section-title">Starter Presets</h3>
-      <div class="presets-list">${presetsHtml}</div>
-    </section>
-
-    <section>
-      <h3 class="modal-section-title">Active Habits (${activeHabits.length})</h3>
-      <div class="manage-list">${activeListHtml}</div>
-    </section>
-
-    <section>
-      <h3 class="modal-section-title">Archived (${archivedHabits.length})</h3>
-      <div class="manage-list">${archivedListHtml}</div>
-    </section>
+  return `
+    <form class="add-habit-stack" data-modal-form="create-habit">
+      <div class="manage-edit-row">
+        <input
+          id="modal-habit-name-input"
+          type="text"
+          name="name"
+          class="text-input"
+          required
+          maxlength="160"
+          placeholder="Habit name (e.g. Morning Stretch)"
+          aria-label="New habit name"
+        >
+        <input
+          type="text"
+          name="category"
+          class="text-input"
+          maxlength="80"
+          placeholder="Category (optional)"
+          aria-label="New habit category"
+        >
+      </div>
+      ${buildRoutineAndGoalFieldsHtml(
+        "create",
+        appState.createRoutineGroup,
+        appState.createHabitType,
+        appState.createTargetValue,
+        appState.createTargetUnit
+      )}
+      ${buildScheduleSelectorHtml(appState.createScheduleDays, "create")}
+      <div class="details-actions">
+        <button type="button" class="btn-secondary" data-modal-action="cancel-edit">Cancel</button>
+        <button type="submit" class="btn-primary">Create Habit</button>
+      </div>
+    </form>
   `;
 }
 
-async function renderModalContents(focusSection = "manage") {
-  try {
-    cachedModalHabits = await api.getHabits(true);
-    const activeCount = cachedModalHabits.filter(
-      (item) => !item.is_archived && item.is_active
-    ).length;
-    updateActiveHabitsCountBadge(activeCount);
-    modalBody.innerHTML = buildModalContentHtml(cachedModalHabits);
-
-    if (focusSection === "presets") {
-      const presetsSection = document.getElementById("modal-presets-section");
-      presetsSection?.scrollIntoView({ behavior: "smooth", block: "start" });
-    } else if (focusSection === "add" && appState.editingHabitId === null) {
-      const nameInput = document.getElementById("modal-habit-name-input");
-      nameInput?.focus();
-    }
-  } catch (error) {
-    if (appState.currentUser) {
-      showToast(error.message || "Failed to load habits.", true);
-    }
+function openHabitFormModal(mode = "create", habitObj = null) {
+  if (!appState.currentUser) {
+    return;
   }
+  closeAccountModal();
+  appState.isModalOpen = true;
+  appState.confirmDeleteHabitId = null;
+
+  if (mode === "edit" && habitObj) {
+    const matchedTarget = Math.max(1, Number(habitObj.target_value) || 1);
+    appState.editingHabitId = habitObj.id;
+    appState.editScheduleDays = Array.isArray(habitObj.schedule_days)
+      ? [...habitObj.schedule_days]
+      : [0, 1, 2, 3, 4, 5, 6];
+    appState.editRoutineGroup = habitObj.routine_group || "anytime";
+    appState.editHabitType = matchedTarget > 1 ? "counter" : "checkbox";
+    appState.editTargetValue = matchedTarget > 1 ? matchedTarget : 8;
+    appState.editTargetUnit = habitObj.target_unit || "";
+    if (modalTitle) {
+      modalTitle.textContent = "Edit Habit";
+    }
+    modalBody.innerHTML = buildHabitFormModalHtml("edit", habitObj);
+  } else {
+    appState.editingHabitId = null;
+    appState.createScheduleDays = [0, 1, 2, 3, 4, 5, 6];
+    appState.createRoutineGroup = "anytime";
+    appState.createHabitType = "checkbox";
+    appState.createTargetValue = 8;
+    appState.createTargetUnit = "";
+    if (modalTitle) {
+      modalTitle.textContent = "New Habit";
+    }
+    modalBody.innerHTML = buildHabitFormModalHtml("create");
+  }
+
+  modalBackdrop.hidden = false;
+  document.getElementById("modal-habit-name-input")?.focus();
 }
 
 async function openHabitModal(focusSection = "manage") {
   if (!appState.currentUser) {
     return;
   }
+  if (focusSection === "add") {
+    openHabitFormModal("create");
+    return;
+  }
+  closeHabitModal();
   closeAccountModal();
-  appState.isModalOpen = true;
-  appState.editingHabitId = null;
+  appState.currentView = "habits";
   appState.confirmDeleteHabitId = null;
-  appState.createScheduleDays = [0, 1, 2, 3, 4, 5, 6];
-  appState.createRoutineGroup = "anytime";
-  appState.createHabitType = "checkbox";
-  appState.createTargetValue = 8;
-  appState.createTargetUnit = "";
-  modalBackdrop.hidden = false;
-  await renderModalContents(focusSection === "manage" ? "add" : focusSection);
+  await refreshActiveView();
+  if (focusSection === "presets") {
+    const presetsSection = document.getElementById("habits-presets-section");
+    presetsSection?.scrollIntoView({ behavior: "smooth", block: "start" });
+  }
+}
+
+async function handleMoveHabitInRoutine(habitId, direction, triggerBtn = null) {
+  const activeHabits = cachedModalHabits.filter(
+    (item) => !item.is_archived && item.is_active
+  );
+  const targetHabit = activeHabits.find((item) => item.id === habitId);
+  if (!targetHabit || (direction !== -1 && direction !== 1)) {
+    return;
+  }
+  const routineKey = targetHabit.routine_group || "anytime";
+  const siblings = activeHabits.filter(
+    (item) => (item.routine_group || "anytime") === routineKey
+  );
+  const currentIndex = siblings.findIndex((item) => item.id === habitId);
+  const swapIndex = currentIndex + direction;
+  if (currentIndex < 0 || swapIndex < 0 || swapIndex >= siblings.length) {
+    return;
+  }
+
+  const reorderedSiblings = [...siblings];
+  const [movedHabit] = reorderedSiblings.splice(currentIndex, 1);
+  reorderedSiblings.splice(swapIndex, 0, movedHabit);
+
+  const reorderItems = [];
+  let nextOrder = 0;
+  for (const group of ROUTINE_GROUPS) {
+    const groupList =
+      group.key === routineKey
+        ? reorderedSiblings
+        : activeHabits.filter(
+            (item) => (item.routine_group || "anytime") === group.key
+          );
+    for (const item of groupList) {
+      reorderItems.push({ id: item.id, sort_order: nextOrder });
+      nextOrder += 1;
+    }
+  }
+
+  if (triggerBtn) {
+    triggerBtn.disabled = true;
+  }
+  try {
+    await api.reorderHabits(reorderItems);
+    await refreshActiveView();
+  } catch (error) {
+    if (triggerBtn) {
+      triggerBtn.disabled = false;
+    }
+    showToast(error.message || "Could not reorder habits.", true);
+  }
 }
 
 function closeHabitModal() {
@@ -2265,6 +2365,12 @@ function navigateViaShellKey(navKey) {
   if (navKey === "insights") {
     appState.currentView = "insights";
     refreshActiveView();
+    return;
+  }
+  if (navKey === "habits") {
+    appState.currentView = "habits";
+    appState.confirmDeleteHabitId = null;
+    refreshActiveView();
   }
 }
 
@@ -2406,7 +2512,7 @@ function bindGlobalShellEvents() {
       appState.confirmDeleteHabitId = null;
       syncNavigationChrome();
       if (appState.isModalOpen) {
-        await renderModalContents("manage");
+        closeHabitModal();
       }
       if (appState.isAccountModalOpen) {
         accountModalBody.innerHTML = buildAccountModalHtml(appState.currentUser);
@@ -2649,57 +2755,6 @@ function bindGlobalShellEvents() {
       return;
     }
 
-    if (modalAction === "move-habit") {
-      const habitId = Number(actionBtn.dataset.habitId);
-      const direction = Number(actionBtn.dataset.direction);
-      const activeHabits = cachedModalHabits.filter(
-        (item) => !item.is_archived && item.is_active
-      );
-      const targetHabit = activeHabits.find((item) => item.id === habitId);
-      if (!targetHabit || (direction !== -1 && direction !== 1)) {
-        return;
-      }
-      const routineKey = targetHabit.routine_group || "anytime";
-      const siblings = activeHabits.filter(
-        (item) => (item.routine_group || "anytime") === routineKey
-      );
-      const currentIndex = siblings.findIndex((item) => item.id === habitId);
-      const swapIndex = currentIndex + direction;
-      if (currentIndex < 0 || swapIndex < 0 || swapIndex >= siblings.length) {
-        return;
-      }
-
-      const reorderedSiblings = [...siblings];
-      const [movedHabit] = reorderedSiblings.splice(currentIndex, 1);
-      reorderedSiblings.splice(swapIndex, 0, movedHabit);
-
-      const reorderItems = [];
-      let nextOrder = 0;
-      for (const group of ROUTINE_GROUPS) {
-        const groupList =
-          group.key === routineKey
-            ? reorderedSiblings
-            : activeHabits.filter(
-                (item) => (item.routine_group || "anytime") === group.key
-              );
-        for (const item of groupList) {
-          reorderItems.push({ id: item.id, sort_order: nextOrder });
-          nextOrder += 1;
-        }
-      }
-
-      actionBtn.disabled = true;
-      try {
-        await api.reorderHabits(reorderItems);
-        await renderModalContents("manage");
-        await refreshActiveView();
-      } catch (error) {
-        actionBtn.disabled = false;
-        showToast(error.message || "Could not reorder habits.", true);
-      }
-      return;
-    }
-
     if (modalAction === "toggle-schedule-day") {
       const scopeKey = actionBtn.dataset.scope;
       const dayNumber = Number(actionBtn.dataset.day);
@@ -2733,72 +2788,9 @@ function bindGlobalShellEvents() {
       return;
     }
 
-    if (modalAction === "apply-preset") {
-      try {
-        const result = await api.applyPreset(actionBtn.dataset.preset);
-        const feedbackMsg =
-          result.added_count > 0
-            ? `Added ${result.added_count} starter habit${result.added_count === 1 ? "" : "s"}.`
-            : "All habits in this preset are already active.";
-        showToast(feedbackMsg);
-        await renderModalContents("presets");
-        await refreshActiveView();
-      } catch (error) {
-        showToast(error.message || "Could not apply preset.", true);
-      }
-    } else if (modalAction === "start-edit") {
-      const habitId = Number(actionBtn.dataset.habitId);
-      const matched = cachedModalHabits.find((item) => item.id === habitId);
-      const matchedTarget = Math.max(1, Number(matched?.target_value) || 1);
-      appState.editingHabitId = habitId;
-      appState.confirmDeleteHabitId = null;
-      appState.editScheduleDays = Array.isArray(matched?.schedule_days)
-        ? [...matched.schedule_days]
-        : [0, 1, 2, 3, 4, 5, 6];
-      appState.editRoutineGroup = matched?.routine_group || "anytime";
-      appState.editHabitType = matchedTarget > 1 ? "counter" : "checkbox";
-      appState.editTargetValue = matchedTarget > 1 ? matchedTarget : 8;
-      appState.editTargetUnit = matched?.target_unit || "";
-      modalBody.innerHTML = buildModalContentHtml(cachedModalHabits);
-    } else if (modalAction === "cancel-edit") {
-      appState.editingHabitId = null;
-      modalBody.innerHTML = buildModalContentHtml(cachedModalHabits);
-    } else if (modalAction === "archive-habit") {
-      try {
-        await api.archiveHabit(Number(actionBtn.dataset.habitId));
-        appState.confirmDeleteHabitId = null;
-        showToast("Habit archived. Historical progress preserved.");
-        await renderModalContents("manage");
-        await refreshActiveView();
-      } catch (error) {
-        showToast(error.message || "Could not archive habit.", true);
-      }
-    } else if (modalAction === "restore-habit") {
-      try {
-        await api.unarchiveHabit(Number(actionBtn.dataset.habitId));
-        appState.confirmDeleteHabitId = null;
-        showToast("Habit restored to active list.");
-        await renderModalContents("manage");
-        await refreshActiveView();
-      } catch (error) {
-        showToast(error.message || "Could not restore habit.", true);
-      }
-    } else if (modalAction === "prompt-permanent-delete") {
-      appState.confirmDeleteHabitId = Number(actionBtn.dataset.habitId);
-      modalBody.innerHTML = buildModalContentHtml(cachedModalHabits);
-    } else if (modalAction === "cancel-permanent-delete") {
-      appState.confirmDeleteHabitId = null;
-      modalBody.innerHTML = buildModalContentHtml(cachedModalHabits);
-    } else if (modalAction === "confirm-permanent-delete") {
-      try {
-        await api.deleteHabit(Number(actionBtn.dataset.habitId));
-        appState.confirmDeleteHabitId = null;
-        showToast("Habit permanently deleted.");
-        await renderModalContents("manage");
-        await refreshActiveView();
-      } catch (error) {
-        showToast(error.message || "Could not delete habit.", true);
-      }
+    if (modalAction === "cancel-edit") {
+      closeHabitModal();
+      return;
     }
   });
 
@@ -2849,8 +2841,8 @@ function bindGlobalShellEvents() {
         appState.createHabitType = "checkbox";
         appState.createTargetValue = 8;
         appState.createTargetUnit = "";
+        closeHabitModal();
         showToast("Habit added.");
-        await renderModalContents("add");
         await refreshActiveView();
       } catch (error) {
         showToast(error.message || "Could not create habit.", true);
@@ -2867,9 +2859,8 @@ function bindGlobalShellEvents() {
           target_unit: goalFields.target_unit,
           schedule_days: appState.editScheduleDays,
         });
-        appState.editingHabitId = null;
+        closeHabitModal();
         showToast("Habit updated.");
-        await renderModalContents("manage");
         await refreshActiveView();
       } catch (error) {
         showToast(error.message || "Could not update habit.", true);
