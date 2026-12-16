@@ -13,6 +13,7 @@ from app.routers.auth import router as auth_router
 from app.routers.calendar import router as calendar_router
 from app.routers.export import router as export_router
 from app.routers.habits import router as habits_router
+from app.routers.insights import router as insights_router
 from app.services.admin_seed import ensure_admin_user
 
 logger = logging.getLogger("fazztracker")
@@ -51,6 +52,7 @@ app.include_router(admin_router)
 app.include_router(habits_router)
 app.include_router(calendar_router)
 app.include_router(export_router)
+app.include_router(insights_router)
 
 settings.static_dir.mkdir(parents=True, exist_ok=True)
 app.mount("/static", StaticFiles(directory=str(settings.static_dir)), name="static_assets")

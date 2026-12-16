@@ -203,6 +203,11 @@ export function applyThemePreference(themeKey, { persistToStorage = true } = {})
   const resolvedTheme = resolveValidThemeKey(themeKey);
   document.documentElement.setAttribute("data-theme", resolvedTheme);
   appState.activeTheme = resolvedTheme;
+  const matchedPreset = THEME_PRESETS.find((preset) => preset.key === resolvedTheme);
+  const metaThemeEl = document.getElementById("meta-theme-color");
+  if (metaThemeEl && matchedPreset?.swatches?.[0]) {
+    metaThemeEl.setAttribute("content", matchedPreset.swatches[0]);
+  }
   if (persistToStorage) {
     try {
       window.localStorage.setItem(THEME_STORAGE_KEY, resolvedTheme);
@@ -412,6 +417,7 @@ export const appState = {
   selectedMonth: initialToday.getMonth() + 1,
   selectedDate: formatLocalIsoDate(initialToday),
   selectedCategoryFilter: ALL_CATEGORIES_FILTER,
+  selectedInsightsHabitId: null,
   activeHabitsCount: 0,
   expandedHabitIds: new Set(),
   isRestDayGroupOpen: false,

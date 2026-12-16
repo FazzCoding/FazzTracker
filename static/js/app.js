@@ -38,6 +38,7 @@ import {
 } from "./views/dayView.js";
 import { renderMonthView } from "./views/monthView.js";
 import { renderYearView } from "./views/yearView.js";
+import { renderInsightsView } from "./views/insightsView.js";
 
 const PRESET_CATALOG = [
   {
@@ -88,6 +89,7 @@ const toastBanner = document.getElementById("toast-banner");
 
 let activeDaySnapshot = null;
 let activeWeekSnapshot = null;
+let activeInsightsSnapshot = null;
 let glanceTodaySnapshot = null;
 let glanceCurrentMonthSnapshot = null;
 const inFlightMatrixCells = new Set();
@@ -121,6 +123,9 @@ function resolveActiveNavKey() {
   }
   if (appState.currentView === "month") {
     return "month";
+  }
+  if (appState.currentView === "insights") {
+    return "insights";
   }
   return appState.daySubMode === "weekly" ? "weekly" : "today";
 }
@@ -539,6 +544,7 @@ function showUnauthenticatedScreen() {
   appState.currentUser = null;
   activeDaySnapshot = null;
   activeWeekSnapshot = null;
+  activeInsightsSnapshot = null;
   glanceTodaySnapshot = null;
   glanceCurrentMonthSnapshot = null;
   inFlightMatrixCells.clear();
@@ -683,6 +689,44 @@ async function refreshActiveView() {
       return;
     }
 
+    if (appState.currentView === "insights") {
+      const insightsData = await api.getInsights(
+        appState.selectedYear,
+        appState.selectedMonth
+      );
+      activeInsightsSnapshot = insightsData;
+
+      const renderCurrentInsights = () => {
+        renderInsightsView(
+          appRoot,
+          activeInsightsSnapshot,
+          { selectedHabitId: appState.selectedInsightsHabitId },
+          {
+            onStepMonth(monthDelta) {
+              const steppedDate = new Date(
+                appState.selectedYear,
+                appState.selectedMonth - 1 + monthDelta,
+                1
+              );
+              appState.selectedYear = steppedDate.getFullYear();
+              appState.selectedMonth = steppedDate.getMonth() + 1;
+              refreshActiveView();
+            },
+            onSelectHabit(nextHabitId) {
+              appState.selectedInsightsHabitId = nextHabitId;
+              renderCurrentInsights();
+            },
+            onOpenHabitsModal() {
+              openHabitModal("manage");
+            },
+          }
+        );
+      };
+
+      renderCurrentInsights();
+      return;
+    }
+
     if (appState.currentView === "month") {
       const isViewingCurrentCalendarMonth =
         appState.selectedYear === todayYear && appState.selectedMonth === todayMonth;
@@ -731,6 +775,44 @@ async function refreshActiveView() {
         },
       });
       renderTodayGlancePanel();
+      return;
+    }
+
+    if (appState.currentView === "insights") {
+      const insightsData = await api.getInsights(
+        appState.selectedYear,
+        appState.selectedMonth
+      );
+      activeInsightsSnapshot = insightsData;
+
+      const renderCurrentInsights = () => {
+        renderInsightsView(
+          appRoot,
+          activeInsightsSnapshot,
+          { selectedHabitId: appState.selectedInsightsHabitId },
+          {
+            onStepMonth(monthDelta) {
+              const steppedDate = new Date(
+                appState.selectedYear,
+                appState.selectedMonth - 1 + monthDelta,
+                1
+              );
+              appState.selectedYear = steppedDate.getFullYear();
+              appState.selectedMonth = steppedDate.getMonth() + 1;
+              refreshActiveView();
+            },
+            onSelectHabit(nextHabitId) {
+              appState.selectedInsightsHabitId = nextHabitId;
+              renderCurrentInsights();
+            },
+            onOpenHabitsModal() {
+              openHabitModal("manage");
+            },
+          }
+        );
+      };
+
+      renderCurrentInsights();
       return;
     }
 
@@ -2178,6 +2260,11 @@ function navigateViaShellKey(navKey) {
   if (navKey === "year") {
     appState.currentView = "year";
     refreshActiveView();
+    return;
+  }
+  if (navKey === "insights") {
+    appState.currentView = "insights";
+    refreshActiveView();
   }
 }
 
@@ -2792,6 +2879,14 @@ function bindGlobalShellEvents() {
 }
 
 async function initializeApplication() {
+  if ("serviceWorker" in navigator) {
+    window.addEventListener("load", () => {
+      navigator.serviceWorker.register("/sw.js").catch(() => {
+        // Ignore service worker registration errors in unsupported contexts.
+      });
+    });
+  }
+
   bindGlobalShellEvents();
 
   const storedToken = getAuthToken();

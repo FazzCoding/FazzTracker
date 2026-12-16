@@ -4,7 +4,9 @@ from datetime import date, timedelta
 from typing import Literal
 
 CompletionStatus = Literal["none", "partial", "full"]
+HeatmapCellStatus = Literal["done", "partial", "skipped", "missed", "rest", "future"]
 ALL_WEEKDAYS: frozenset[int] = frozenset({0, 1, 2, 3, 4, 5, 6})
+SHORT_WEEKDAY_LABELS: tuple[str, ...] = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
 
 
 @dataclass(frozen=True)
@@ -270,3 +272,196 @@ def calculate_streaks(
         current_streak = running_streak
 
     return current_streak, longest_streak
+
+
+def calculate_habit_streaks(
+    rule: HabitScheduleRule,
+    completed_dates: set[date],
+    skipped_dates: set[date],
+    reference_date: date,
+) -> tuple[int, int]:
+    past_or_today_completed = [d for d in completed_dates if d <= reference_date]
+    if not past_or_today_completed:
+        return 0, 0
+
+    earliest_date = min(rule.effective_start_date, min(past_or_today_completed))
+    running_streak = 0
+    longest_streak = 0
+    current_streak = 0
+    cursor_date = earliest_date
+
+    while cursor_date <= reference_date:
+        is_due = is_habit_due_on_date(rule, cursor_date)
+        is_completed = cursor_date in completed_dates and not (
+            cursor_date >= reference_date and rule.is_archived
+        )
+        is_skipped = cursor_date in skipped_dates and not (
+            cursor_date >= reference_date and rule.is_archived
+        )
+
+        if is_due:
+            if is_completed:
+                running_streak += 1
+                if running_streak > longest_streak:
+                    longest_streak = running_streak
+            elif is_skipped:
+                pass
+            elif cursor_date < reference_date:
+                running_streak = 0
+        elif is_completed and cursor_date < reference_date:
+            running_streak += 1
+            if running_streak > longest_streak:
+                longest_streak = running_streak
+
+        if cursor_date == reference_date:
+            current_streak = running_streak
+
+        cursor_date += timedelta(days=1)
+
+    return current_streak, longest_streak
+
+
+def calculate_weekday_productivity(
+    habit_rules: list[HabitScheduleRule],
+    completed_by_date: dict[date, set[int]],
+    reference_today: date,
+    lookback_days: int = 90,
+) -> tuple[list[dict[str, object]], str | None]:
+    start_date = reference_today - timedelta(days=max(1, lookback_days) - 1)
+    completed_per_wd = [0] * 7
+    due_per_wd = [0] * 7
+
+    cursor_date = start_date
+    while cursor_date <= reference_today:
+        completed_ids = completed_by_date.get(cursor_date, set())
+        done_count, due_count, _, _ = calculate_scheduled_daily_tally(
+            habit_rules,
+            cursor_date,
+            completed_ids,
+            reference_today,
+        )
+        wd = cursor_date.weekday()
+        completed_per_wd[wd] += done_count
+        due_per_wd[wd] += due_count
+        cursor_date += timedelta(days=1)
+
+    best_index: int | None = None
+    best_rate = -1.0
+    best_completed = -1
+    entries: list[dict[str, object]] = []
+
+    for wd in range(7):
+        rate = calculate_percentage(completed_per_wd[wd], due_per_wd[wd])
+        if due_per_wd[wd] > 0 and completed_per_wd[wd] > 0:
+            if rate > best_rate or (rate == best_rate and completed_per_wd[wd] > best_completed):
+                best_rate = rate
+                best_completed = completed_per_wd[wd]
+                best_index = wd
+        entries.append(
+            {
+                "weekday": wd,
+                "label": SHORT_WEEKDAY_LABELS[wd],
+                "completed": completed_per_wd[wd],
+                "due": due_per_wd[wd],
+                "completion_rate": rate,
+                "is_best": False,
+            }
+        )
+
+    best_label: str | None = None
+    if best_index is not None:
+        entries[best_index]["is_best"] = True
+        best_label = SHORT_WEEKDAY_LABELS[best_index]
+
+    return entries, best_label
+
+
+def calculate_habit_month_metrics(
+    rule: HabitScheduleRule,
+    year: int,
+    month: int,
+    completed_dates: set[date],
+    skipped_dates: set[date],
+    reference_today: date,
+) -> tuple[int, int, int, float]:
+    _, days_in_month = calendar.monthrange(year, month)
+    completed_count = 0
+    due_count = 0
+    skipped_count = 0
+
+    for day_number in range(1, days_in_month + 1):
+        current_date = date(year, month, day_number)
+        is_due = is_habit_due_on_date(rule, current_date)
+        hide_archived = current_date >= reference_today and rule.is_archived
+        is_done = (not hide_archived) and (current_date in completed_dates)
+        is_skip = (not hide_archived) and (not is_done) and (current_date in skipped_dates)
+
+        if is_due:
+            due_count += 1
+            if is_done:
+                completed_count += 1
+            elif is_skip:
+                skipped_count += 1
+        elif is_done:
+            due_count += 1
+            completed_count += 1
+        elif is_skip:
+            skipped_count += 1
+
+    completion_rate = calculate_percentage(completed_count, due_count)
+    return completed_count, due_count, skipped_count, completion_rate
+
+
+def calculate_habit_heatmap_84d(
+    rule: HabitScheduleRule,
+    log_by_date: dict[date, tuple[bool, bool, int]],
+    target_value: int,
+    reference_today: date,
+) -> list[dict[str, object]]:
+    # Align the 12-week grid to full Mon..Sun weeks ending on the Sunday of reference_today's week.
+    days_until_sunday = 6 - reference_today.weekday()
+    grid_end = reference_today + timedelta(days=days_until_sunday)
+    grid_start = grid_end - timedelta(days=83)
+
+    cells: list[dict[str, object]] = []
+    cursor_date = grid_start
+    while cursor_date <= grid_end:
+        if cursor_date > reference_today:
+            status: HeatmapCellStatus = "future"
+            progress_val = 0
+        else:
+            entry = log_by_date.get(cursor_date)
+            if entry is not None:
+                raw_completed, raw_skipped, raw_progress = entry
+            else:
+                raw_completed, raw_skipped, raw_progress = False, False, 0
+
+            is_skipped = bool(raw_skipped)
+            is_completed = (not is_skipped) and bool(raw_completed)
+            progress_val = (
+                0
+                if is_skipped
+                else (raw_progress if raw_progress > 0 else (target_value if is_completed else 0))
+            )
+
+            if is_completed:
+                status = "done"
+            elif is_skipped:
+                status = "skipped"
+            elif target_value > 1 and progress_val > 0:
+                status = "partial"
+            elif is_habit_due_on_date(rule, cursor_date):
+                status = "missed"
+            else:
+                status = "rest"
+
+        cells.append(
+            {
+                "date": cursor_date.isoformat(),
+                "status": status,
+                "progress_value": progress_val,
+            }
+        )
+        cursor_date += timedelta(days=1)
+
+    return cells

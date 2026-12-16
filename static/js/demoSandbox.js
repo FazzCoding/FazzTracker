@@ -14,6 +14,7 @@ const ALLOWED_THEME_SET = new Set(THEME_PRESETS.map((preset) => preset.key));
 const ALLOWED_ROUTINE_SET = new Set(Object.keys(ROUTINE_ORDER_MAP));
 const FORMULA_TRIGGER_PREFIXES = ["=", "+", "-", "@"];
 const UTF8_BOM = "\ufeff";
+const SHORT_PY_WEEKDAY_LABELS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 
 const STARTER_PRESETS = {
   daily_essentials: {
@@ -527,6 +528,109 @@ function calculateStreaks(rules, completedByDate, skippedByDate, referenceDateIs
   }
 
   return { currentStreak, longestStreak };
+}
+
+function calculateHabitStreaks(rule, completedDatesSet, skippedDatesSet, referenceDateIso) {
+  const pastOrTodayCompleted = [...completedDatesSet].filter(
+    (dateIso) => dateIso <= referenceDateIso
+  );
+  if (pastOrTodayCompleted.length === 0) {
+    return { currentStreak: 0, longestStreak: 0 };
+  }
+  pastOrTodayCompleted.sort();
+  const earliestDate =
+    rule.effectiveStartDate < pastOrTodayCompleted[0]
+      ? rule.effectiveStartDate
+      : pastOrTodayCompleted[0];
+
+  let runningStreak = 0;
+  let longestStreak = 0;
+  let currentStreak = 0;
+  let cursorDate = earliestDate;
+
+  while (cursorDate <= referenceDateIso) {
+    const isDue = isHabitDueOnDate(rule, cursorDate);
+    const hideArchived = cursorDate >= referenceDateIso && rule.isArchived;
+    const isDone = !hideArchived && completedDatesSet.has(cursorDate);
+    const isSkip = !hideArchived && skippedDatesSet.has(cursorDate);
+
+    if (isDue) {
+      if (isDone) {
+        runningStreak += 1;
+        if (runningStreak > longestStreak) {
+          longestStreak = runningStreak;
+        }
+      } else if (isSkip) {
+        // Excused skip freezes streak without incrementing.
+      } else if (cursorDate < referenceDateIso) {
+        runningStreak = 0;
+      }
+    } else if (isDone && cursorDate < referenceDateIso) {
+      runningStreak += 1;
+      if (runningStreak > longestStreak) {
+        longestStreak = runningStreak;
+      }
+    }
+
+    if (cursorDate === referenceDateIso) {
+      currentStreak = runningStreak;
+    }
+    cursorDate = addDaysToIsoDate(cursorDate, 1);
+  }
+
+  return { currentStreak, longestStreak };
+}
+
+function calculateHabitHeatmap84d(rule, logByDateMap, targetValue, referenceTodayIso) {
+  const todayPyWeekday = isoDateToPythonWeekday(referenceTodayIso);
+  const daysUntilSunday = 6 - todayPyWeekday;
+  const gridEnd = addDaysToIsoDate(referenceTodayIso, daysUntilSunday);
+  const gridStart = addDaysToIsoDate(gridEnd, -83);
+
+  const cells = [];
+  let cursorDate = gridStart;
+  while (cursorDate <= gridEnd) {
+    let status = "rest";
+    let progressVal = 0;
+
+    if (cursorDate > referenceTodayIso) {
+      status = "future";
+      progressVal = 0;
+    } else {
+      const logEntry = logByDateMap.get(cursorDate);
+      const isSkipped = logEntry ? Boolean(logEntry.is_skipped) : false;
+      const isCompleted = !isSkipped && Boolean(logEntry?.completed);
+      const rawProg = logEntry ? Number(logEntry.progress_value) || 0 : 0;
+      progressVal = isSkipped
+        ? 0
+        : rawProg > 0
+        ? rawProg
+        : isCompleted
+        ? targetValue
+        : 0;
+
+      if (isCompleted) {
+        status = "done";
+      } else if (isSkipped) {
+        status = "skipped";
+      } else if (targetValue > 1 && progressVal > 0) {
+        status = "partial";
+      } else if (isHabitDueOnDate(rule, cursorDate)) {
+        status = "missed";
+      } else {
+        status = "rest";
+      }
+    }
+
+    cells.push({
+      date: cursorDate,
+      status,
+      progress_value: progressVal,
+    });
+    cursorDate = addDaysToIsoDate(cursorDate, 1);
+  }
+
+  return cells;
 }
 
 function resolveNextSandboxLogState(habit, existingLog, payload) {
@@ -1251,6 +1355,223 @@ export const demoSandbox = {
       skips_limit_month: MONTHLY_SKIP_DATE_LIMIT,
       checkin: matchedCheckin ? deepCloneJson(matchedCheckin) : null,
       habits: checklistItems,
+    };
+  },
+
+  getInsights(year = null, month = null) {
+    const store = requireInitializedStore();
+    const todayIso = getSandboxTodayIso();
+    const parsedToday = parseLocalIsoDate(todayIso);
+    const targetYear =
+      year !== null && year !== undefined ? Number(year) : parsedToday.getFullYear();
+    const targetMonth =
+      month !== null && month !== undefined ? Number(month) : parsedToday.getMonth() + 1;
+
+    const { orderedHabits, rules, ruleById } = buildHabitRules(store);
+    const allCompletedByDate = buildCompletedByDateMap(store);
+    const allSkippedByDate = buildSkippedByDateMap(store);
+
+    const completedDatesByHabit = new Map();
+    const skippedDatesByHabit = new Map();
+    const logByHabitDate = new Map();
+    let totalCompletedAllTime = 0;
+
+    for (const logEntry of store.logs) {
+      if (!logByHabitDate.has(logEntry.habit_id)) {
+        logByHabitDate.set(logEntry.habit_id, new Map());
+      }
+      logByHabitDate.get(logEntry.habit_id).set(logEntry.log_date, logEntry);
+
+      if (logEntry.completed && !logEntry.is_skipped) {
+        totalCompletedAllTime += 1;
+        if (!completedDatesByHabit.has(logEntry.habit_id)) {
+          completedDatesByHabit.set(logEntry.habit_id, new Set());
+        }
+        completedDatesByHabit.get(logEntry.habit_id).add(logEntry.log_date);
+      } else if (logEntry.is_skipped) {
+        if (!skippedDatesByHabit.has(logEntry.habit_id)) {
+          skippedDatesByHabit.set(logEntry.habit_id, new Set());
+        }
+        skippedDatesByHabit.get(logEntry.habit_id).add(logEntry.log_date);
+      }
+    }
+
+    const monthPadded = String(targetMonth).padStart(2, "0");
+    const lastDay = getDaysInMonth(targetYear, targetMonth);
+    const monthStart = `${targetYear}-${monthPadded}-01`;
+    const monthEnd = `${targetYear}-${monthPadded}-${String(lastDay).padStart(2, "0")}`;
+
+    const monthCompletedByDate = new Map();
+    for (const [dateKey, habitIds] of allCompletedByDate.entries()) {
+      if (dateKey >= monthStart && dateKey <= monthEnd) {
+        monthCompletedByDate.set(dateKey, habitIds);
+      }
+    }
+
+    const { monthlyPercent, monthlyCompleted } = calculateMonthlySummary(
+      targetYear,
+      targetMonth,
+      rules,
+      monthCompletedByDate,
+      todayIso
+    );
+    const { currentStreak, longestStreak } = calculateStreaks(
+      rules,
+      allCompletedByDate,
+      allSkippedByDate,
+      todayIso
+    );
+
+    const lookbackStart = addDaysToIsoDate(todayIso, -89);
+    const completedPerWd = [0, 0, 0, 0, 0, 0, 0];
+    const duePerWd = [0, 0, 0, 0, 0, 0, 0];
+    let wdCursor = lookbackStart;
+    while (wdCursor <= todayIso) {
+      const completedIds = allCompletedByDate.get(wdCursor) || new Set();
+      const { completedCount, totalCount } = calculateScheduledDailyTally(
+        rules,
+        wdCursor,
+        completedIds,
+        todayIso
+      );
+      const pyWd = isoDateToPythonWeekday(wdCursor);
+      completedPerWd[pyWd] += completedCount;
+      duePerWd[pyWd] += totalCount;
+      wdCursor = addDaysToIsoDate(wdCursor, 1);
+    }
+
+    let bestIndex = null;
+    let bestRate = -1;
+    let bestCompleted = -1;
+    const weekdayProductivity = SHORT_PY_WEEKDAY_LABELS.map((label, wd) => {
+      const rate = calculatePercentage(completedPerWd[wd], duePerWd[wd]);
+      if (duePerWd[wd] > 0 && completedPerWd[wd] > 0) {
+        if (rate > bestRate || (rate === bestRate && completedPerWd[wd] > bestCompleted)) {
+          bestRate = rate;
+          bestCompleted = completedPerWd[wd];
+          bestIndex = wd;
+        }
+      }
+      return {
+        weekday: wd,
+        label,
+        completed: completedPerWd[wd],
+        due: duePerWd[wd],
+        completion_rate: rate,
+        is_best: false,
+      };
+    });
+
+    let bestWeekday = null;
+    if (bestIndex !== null) {
+      weekdayProductivity[bestIndex].is_best = true;
+      bestWeekday = SHORT_PY_WEEKDAY_LABELS[bestIndex];
+    }
+
+    const moodScores = [];
+    const energyScores = [];
+    for (const checkinEntry of store.checkins) {
+      const cDate = String(checkinEntry.checkin_date || "");
+      if (cDate >= monthStart && cDate <= monthEnd) {
+        if (checkinEntry.mood !== null && checkinEntry.mood !== undefined) {
+          moodScores.push(Number(checkinEntry.mood));
+        }
+        if (checkinEntry.energy !== null && checkinEntry.energy !== undefined) {
+          energyScores.push(Number(checkinEntry.energy));
+        }
+      }
+    }
+    const monthAvgMood =
+      moodScores.length > 0
+        ? Math.round((moodScores.reduce((a, b) => a + b, 0) / moodScores.length) * 10) / 10
+        : null;
+    const monthAvgEnergy =
+      energyScores.length > 0
+        ? Math.round((energyScores.reduce((a, b) => a + b, 0) / energyScores.length) * 10) / 10
+        : null;
+
+    const habitBreakdowns = [];
+    for (const habit of orderedHabits) {
+      const rule = ruleById.get(habit.id);
+      const habitCompletedSet = completedDatesByHabit.get(habit.id) || new Set();
+      const habitSkippedSet = skippedDatesByHabit.get(habit.id) || new Set();
+
+      let completedMonth = 0;
+      let dueMonth = 0;
+      let skippedMonth = 0;
+      for (let dayNum = 1; dayNum <= lastDay; dayNum += 1) {
+        const curIso = `${targetYear}-${monthPadded}-${String(dayNum).padStart(2, "0")}`;
+        const isDue = isHabitDueOnDate(rule, curIso);
+        const hideArchived = curIso >= todayIso && rule.isArchived;
+        const isDone = !hideArchived && habitCompletedSet.has(curIso);
+        const isSkip = !hideArchived && !isDone && habitSkippedSet.has(curIso);
+        if (isDue) {
+          dueMonth += 1;
+          if (isDone) {
+            completedMonth += 1;
+          } else if (isSkip) {
+            skippedMonth += 1;
+          }
+        } else if (isDone) {
+          dueMonth += 1;
+          completedMonth += 1;
+        } else if (isSkip) {
+          skippedMonth += 1;
+        }
+      }
+
+      if (rule.isArchived && dueMonth === 0 && completedMonth === 0 && skippedMonth === 0) {
+        continue;
+      }
+
+      const { currentStreak: habitCur, longestStreak: habitBest } = calculateHabitStreaks(
+        rule,
+        habitCompletedSet,
+        habitSkippedSet,
+        todayIso
+      );
+      const targetVal = Math.max(1, Number(habit.target_value) || 1);
+      const heatmap = calculateHabitHeatmap84d(
+        rule,
+        logByHabitDate.get(habit.id) || new Map(),
+        targetVal,
+        todayIso
+      );
+
+      habitBreakdowns.push({
+        habit_id: habit.id,
+        name: habit.name,
+        category: habit.category || null,
+        routine_group: normalizeRoutineGroup(habit.routine_group),
+        target_value: targetVal,
+        target_unit: habit.target_unit || null,
+        is_archived: rule.isArchived,
+        completed: completedMonth,
+        due: dueMonth,
+        skipped: skippedMonth,
+        completion_rate: calculatePercentage(completedMonth, dueMonth),
+        current_streak: habitCur,
+        longest_streak: habitBest,
+        heatmap,
+      });
+    }
+
+    return {
+      year: targetYear,
+      month: targetMonth,
+      today_date: todayIso,
+      summary: {
+        current_streak: currentStreak,
+        longest_streak: longestStreak,
+        month_completion_rate: monthlyPercent,
+        total_completed_all_time: totalCompletedAllTime,
+        total_completed_month: monthlyCompleted,
+        month_avg_mood: monthAvgMood,
+        month_avg_energy: monthAvgEnergy,
+        best_weekday: bestWeekday,
+      },
+      weekday_productivity: weekdayProductivity,
+      habits: habitBreakdowns,
     };
   },
 

@@ -253,6 +253,21 @@ export const api = {
     return requestJson(`/api/calendar/day/${dateString}`);
   },
 
+  async getInsights(year = null, month = null) {
+    if (demoSandbox.isActive()) {
+      return demoSandbox.getInsights(year, month);
+    }
+    const queryParams = new URLSearchParams();
+    if (year !== null && year !== undefined) {
+      queryParams.set("year", String(year));
+    }
+    if (month !== null && month !== undefined) {
+      queryParams.set("month", String(month));
+    }
+    const queryString = queryParams.toString();
+    return requestJson(queryString ? `/api/insights?${queryString}` : "/api/insights");
+  },
+
   async upsertLog(payload) {
     if (demoSandbox.isActive()) {
       return demoSandbox.upsertLog(payload);

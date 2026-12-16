@@ -42,7 +42,8 @@ Personal/FazzTracker/
 │   │   ├── auth.py
 │   │   ├── calendar.py
 │   │   ├── export.py
-│   │   └── habits.py
+│   │   ├── habits.py
+│   │   └── insights.py
 │   └── services/
 │       ├── admin_seed.py
 │       ├── analytics.py
@@ -51,6 +52,12 @@ Personal/FazzTracker/
 │       └── timezone_utils.py
 ├── static/
 │   ├── index.html
+│   ├── manifest.json
+│   ├── sw.js
+│   ├── icons/
+│   │   ├── favicon.svg
+│   │   ├── icon-192.png
+│   │   └── icon-512.png
 │   ├── css/
 │   │   ├── tokens.css
 │   │   └── styles.css
@@ -63,14 +70,21 @@ Personal/FazzTracker/
 │       └── views/
 │           ├── authView.js
 │           ├── dayView.js
+│           ├── insightsView.js
 │           ├── monthView.js
 │           └── yearView.js
+├── tests/
+│   ├── conftest.py
+│   ├── test_analytics.py
+│   ├── test_auth_and_security.py
+│   └── test_habits_and_calendar.py
 ├── .env.example
 ├── .gitignore
 ├── alembic.ini
 ├── PRD.md
 ├── README.md
-└── requirements.txt
+├── requirements.txt
+└── requirements-dev.txt
 ```
 
 ## Workspace Layout & Core Capabilities
@@ -81,6 +95,8 @@ Personal/FazzTracker/
 - **Honest Excused Skip (Streak Freeze):** Regular accounts can mark excused skips (`is_skipped = true`) on up to **2 distinct calendar dates per month**. Skipped entries preserve streaks without counting as completed or inflating completion rates.
 - **Daily Mood & Energy Check-in:** 1-to-5 mood and energy reflection widget synced live between **Today at a Glance** and the **Today** checklist.
 - **Category Filter & Built-in Focus Timer:** Horizontally scrollable category filter pills on Today and Weekly Matrix views, plus a persistent floating countdown timer per due habit with optional Web Audio completion chime and 1-tap check-off.
+- **Insights & Statistics (`GET /api/insights`):** Monthly overview KPIs (current/longest streak, monthly completion rate, total completions, best weekday, and average mood/energy), trailing 90-day weekday productivity bar chart (`Mon`–`Sun`), per-habit monthly consistency breakdown, and an interactive 12-week (84-day) habit heatmap — with full live parity in Demo Sandbox mode.
+- **PWA Home Screen Installability:** Ships with `static/manifest.json`, custom calendar-check icons (`favicon.svg`, `icon-192.png`, `icon-512.png`), dynamic `<meta name="theme-color">` synced across all 6 themes, and a lightweight network-first service worker (`static/sw.js`) that caches static shell assets while strictly bypassing `/api/*` requests.
 
 ## Setup & Running Locally
 
@@ -103,6 +119,16 @@ uvicorn app.main:app --reload
 ```
 
 Open `http://127.0.0.1:8000` in a browser. OpenAPI documentation is available at `http://127.0.0.1:8000/docs`.
+
+## Running Automated Tests (`pytest`)
+
+Install development test dependencies (`requirements-dev.txt`) and run the isolated `pytest` suite (backed by a temporary SQLite database, never touching Neon PostgreSQL):
+
+```powershell
+Set-Location Personal\FazzTracker
+pip install -r requirements-dev.txt
+pytest -v
+```
 
 ## Alembic Commands
 
@@ -147,4 +173,5 @@ alembic revision --autogenerate -m "describe_change"
 - `GET /api/calendar/day/{date_str}` — Daily habit checklist grouped by routine, monthly freeze quota usage (`skips_used_month`, `skips_limit_month`), and embedded daily `checkin`.
 - `PUT /api/logs` — Upsert a daily habit log `(habit_id, log_date)` supporting `completed`, `progress_value`, `is_skipped` (up to 2 distinct excused dates per month), `note`, and `doc_link`. For regular accounts, `completed`, `progress_value`, and `is_skipped` changes are locked strictly to today in the user's timezone (`403` on past/future dates) while `note` and `doc_link` remain editable on any date. Admin accounts (`is_admin=True`) bypass date locks across past, present, future, and rest days.
 - `GET /api/checkins/{date_str}` & `PUT /api/checkins/{date_str}` — Read or upsert daily `mood` (`1..5 | null`) and `energy` (`1..5 | null`) scores (future dates return `403` for regular users; Admin unrestricted).
+- `GET /api/insights` — Return user-scoped analytics for an optional `year` and `month` (defaulting to the user's current timezone month): overall streak and completion summary, monthly average mood/energy, trailing 90-day weekday productivity (`Mon`–`Sun`), per-habit monthly breakdown, and 84-day (12-week) mini heatmap data.
 - `GET /api/export/csv` — Export authenticated user's habit logs as UTF-8 BOM CSV (`date,habit_name,category,routine_group,completed,is_skipped,progress_value,target_value,target_unit,note,doc_link`) with optional `start_date` and `end_date` (`YYYY-MM-DD`) filters and formula-injection sanitization.

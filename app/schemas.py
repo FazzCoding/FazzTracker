@@ -8,6 +8,7 @@ from app.services.timezone_utils import is_valid_iana_timezone
 
 PresetKey = Literal["daily_essentials", "student_focus", "wellness"]
 CompletionStatus = Literal["none", "partial", "full"]
+HeatmapCellStatus = Literal["done", "partial", "skipped", "missed", "rest", "future"]
 RoutineGroup = Literal["morning", "afternoon", "evening", "anytime"]
 ThemeKey = Literal[
     "ios_dark",
@@ -468,3 +469,55 @@ class DayCalendarResponse(BaseModel):
     skips_limit_month: int = MONTHLY_SKIP_DATE_LIMIT
     checkin: Optional[DailyCheckinRead] = None
     habits: list[DailyHabitChecklistItem]
+
+
+class WeekdayProductivityItem(BaseModel):
+    weekday: int
+    label: str
+    completed: int
+    due: int
+    completion_rate: float
+    is_best: bool = False
+
+
+class HabitHeatmapCell(BaseModel):
+    date: str
+    status: HeatmapCellStatus
+    progress_value: int = 0
+
+
+class HabitInsightBreakdownItem(BaseModel):
+    habit_id: int
+    name: str
+    category: Optional[str] = None
+    routine_group: RoutineGroup = "anytime"
+    target_value: int = 1
+    target_unit: Optional[str] = None
+    is_archived: bool = False
+    completed: int
+    due: int
+    skipped: int
+    completion_rate: float
+    current_streak: int
+    longest_streak: int
+    heatmap: list[HabitHeatmapCell] = Field(default_factory=list)
+
+
+class InsightsSummary(BaseModel):
+    current_streak: int
+    longest_streak: int
+    month_completion_rate: float
+    total_completed_all_time: int
+    total_completed_month: int
+    month_avg_mood: Optional[float] = None
+    month_avg_energy: Optional[float] = None
+    best_weekday: Optional[str] = None
+
+
+class InsightsResponse(BaseModel):
+    year: int
+    month: int
+    today_date: str
+    summary: InsightsSummary
+    weekday_productivity: list[WeekdayProductivityItem]
+    habits: list[HabitInsightBreakdownItem]
