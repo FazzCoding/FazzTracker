@@ -36,7 +36,7 @@ def get_user_insights(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ) -> InsightsResponse:
-    user_today = get_user_today(current_user.timezone)
+    user_today = get_user_today(current_user.timezone, current_user.day_cutoff_hour)
     target_year = year if year is not None else user_today.year
     target_month = month if month is not None else user_today.month
     _validate_year_month(target_year, target_month)

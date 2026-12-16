@@ -5,6 +5,7 @@ import {
   setAuthToken,
   setUnauthorizedHandler,
 } from "./api.js";
+import { demoSandbox } from "./demoSandbox.js";
 import {
   ALL_CATEGORIES_FILTER,
   ROUTINE_GROUPS,
@@ -596,6 +597,9 @@ function showUnauthenticatedScreen() {
     {
       activeTab: appState.authTab,
       isSubmitting: isAuthSubmitting,
+      demoSeedHabitsCount: Array.isArray(appState.pendingDemoSeedHabits)
+        ? appState.pendingDemoSeedHabits.length
+        : 0,
     },
     {
       onSwitchTab(nextTab) {
@@ -607,6 +611,7 @@ function showUnauthenticatedScreen() {
         showUnauthenticatedScreen();
         try {
           const authResponse = await api.login(credentials);
+          appState.pendingDemoSeedHabits = null;
           await completeSignIn(authResponse, `Welcome back, ${authResponse.user.name}.`);
         } catch (error) {
           showToast(error.message || "Sign in failed.", true);
@@ -618,8 +623,23 @@ function showUnauthenticatedScreen() {
         isAuthSubmitting = true;
         showUnauthenticatedScreen();
         try {
-          const authResponse = await api.register(registrationPayload);
-          await completeSignIn(authResponse, `Account created for ${authResponse.user.name}.`);
+          const { carryOverDemoHabits, ...basePayload } = registrationPayload;
+          const requestPayload = { ...basePayload };
+          if (
+            carryOverDemoHabits &&
+            Array.isArray(appState.pendingDemoSeedHabits) &&
+            appState.pendingDemoSeedHabits.length > 0
+          ) {
+            requestPayload.seed_habits = appState.pendingDemoSeedHabits.slice(0, 30);
+          }
+          const authResponse = await api.register(requestPayload);
+          const carriedCount = requestPayload.seed_habits?.length || 0;
+          appState.pendingDemoSeedHabits = null;
+          const welcomeMsg =
+            carriedCount > 0
+              ? `Account created with ${carriedCount} habit${carriedCount === 1 ? "" : "s"} ready for Day 1.`
+              : `Account created for ${authResponse.user.name}.`;
+          await completeSignIn(authResponse, welcomeMsg);
         } catch (error) {
           showToast(error.message || "Registration failed.", true);
           isAuthSubmitting = false;
@@ -630,6 +650,7 @@ function showUnauthenticatedScreen() {
         isAuthSubmitting = true;
         showUnauthenticatedScreen();
         try {
+          appState.pendingDemoSeedHabits = null;
           const authResponse = await api.loginGuest();
           await completeSignIn(authResponse, "Demo Sandbox active. Try any feature freely.");
         } catch (error) {
@@ -2238,6 +2259,112 @@ function buildAccountModalHtml(userProfile) {
     `;
   }).join("");
 
+  const isDemoAccount = Boolean(userProfile.is_demo);
+  const currentCutoff = Math.max(0, Math.min(4, Number(userProfile.day_cutoff_hour || 0)));
+  const cutoffOptionsHtml = [
+    { value: 0, label: "00:00 (Midnight)" },
+    { value: 1, label: "01:00 AM" },
+    { value: 2, label: "02:00 AM" },
+    { value: 3, label: "03:00 AM" },
+    { value: 4, label: "04:00 AM" },
+  ]
+    .map(
+      (opt) =>
+        `<option value="${opt.value}" ${opt.value === currentCutoff ? "selected" : ""}>${opt.label}</option>`
+    )
+    .join("");
+
+  const jsonBackupSectionHtml = isDemoAccount
+    ? `<p class="settings-demo-note">Full JSON backup &amp; restore is disabled in Demo Sandbox.</p>`
+    : `
+      <div class="settings-backup-actions">
+        <button type="button" class="btn-secondary" data-account-action="export-json">
+          Export JSON
+        </button>
+        <button type="button" class="btn-secondary" data-account-action="trigger-import-json">
+          Import JSON
+        </button>
+        <input
+          type="file"
+          id="import-json-file-input"
+          accept="application/json,.json"
+          hidden
+        >
+      </div>
+    `;
+
+  const changePasswordSectionHtml = isDemoAccount
+    ? `<p class="settings-demo-note">Password changes are disabled in Demo Sandbox.</p>`
+    : `
+      <form class="settings-form-stack" id="account-change-password-form">
+        <div>
+          <label class="field-label" for="account-current-password">Current Password</label>
+          <input
+            id="account-current-password"
+            type="password"
+            name="current_password"
+            class="text-input"
+            required
+            autocomplete="current-password"
+            placeholder="Enter current password"
+          >
+        </div>
+        <div>
+          <label class="field-label" for="account-new-password">New Password</label>
+          <input
+            id="account-new-password"
+            type="password"
+            name="new_password"
+            class="text-input"
+            required
+            minlength="8"
+            maxlength="72"
+            autocomplete="new-password"
+            placeholder="8 to 72 characters"
+          >
+        </div>
+        <div class="settings-form-actions">
+          <button type="submit" class="btn-secondary">Update Password</button>
+        </div>
+      </form>
+    `;
+
+  const dangerZoneSectionHtml = isDemoAccount
+    ? `<p class="settings-demo-note">Account deletion is disabled in Demo Sandbox.</p>`
+    : appState.isConfirmingDeleteAccount
+    ? `
+      <form class="danger-zone-box" id="account-delete-form">
+        <p class="danger-zone-warning">
+          This permanently deletes your account, habits, logs, and check-ins. Enter your password to confirm.
+        </p>
+        <input
+          type="password"
+          name="password"
+          class="text-input"
+          required
+          autocomplete="current-password"
+          placeholder="Confirm with your password"
+          aria-label="Password to confirm account deletion"
+        >
+        <div class="settings-backup-actions">
+          <button type="submit" class="btn-danger-solid">Confirm Permanent Deletion</button>
+          <button type="button" class="btn-secondary" data-account-action="cancel-delete-account">
+            Cancel
+          </button>
+        </div>
+      </form>
+    `
+    : `
+      <div class="danger-zone-box">
+        <p class="danger-zone-warning">
+          Permanently remove your account and all habit history.
+        </p>
+        <button type="button" class="btn-danger-ghost" data-account-action="prompt-delete-account">
+          Delete Account
+        </button>
+      </div>
+    `;
+
   return `
     <section>
       <h3 class="modal-section-title">Signed-In Profile</h3>
@@ -2257,18 +2384,30 @@ function buildAccountModalHtml(userProfile) {
     </section>
 
     <section>
-      <h3 class="modal-section-title">Display Name</h3>
-      <form class="account-name-form" id="account-preferences-form">
-        <input
-          type="text"
-          name="name"
-          class="text-input"
-          required
-          maxlength="120"
-          value="${escapeHtml(userProfile.name)}"
-          aria-label="Display name"
-        >
-        <button type="submit" class="btn-secondary">Update</button>
+      <h3 class="modal-section-title">Profile &amp; Day Rollover</h3>
+      <form class="settings-form-stack" id="account-preferences-form">
+        <div>
+          <label class="field-label" for="account-display-name">Display Name</label>
+          <input
+            id="account-display-name"
+            type="text"
+            name="name"
+            class="text-input"
+            required
+            maxlength="120"
+            value="${escapeHtml(userProfile.name)}"
+          >
+        </div>
+        <div>
+          <label class="field-label" for="account-day-cutoff">Day Rollover Cutoff</label>
+          <select id="account-day-cutoff" name="day_cutoff_hour" class="text-input">
+            ${cutoffOptionsHtml}
+          </select>
+          <p class="settings-field-hint">Hours before cutoff still count toward the previous day.</p>
+        </div>
+        <div class="settings-form-actions">
+          <button type="submit" class="btn-secondary">Save Profile</button>
+        </div>
       </form>
     </section>
 
@@ -2280,24 +2419,37 @@ function buildAccountModalHtml(userProfile) {
     </section>
 
     <section>
-      <h3 class="modal-section-title">Export Data</h3>
-      <div class="export-controls-row">
-        <select
-          id="export-range-select"
-          class="text-input export-select"
-          aria-label="CSV export date range"
-        >
-          <option value="this_month" ${selectedRange === "this_month" ? "selected" : ""}>This Month</option>
-          <option value="this_year" ${selectedRange === "this_year" ? "selected" : ""}>This Year</option>
-          <option value="all_time" ${selectedRange === "all_time" ? "selected" : ""}>All Time</option>
-        </select>
-        <button type="button" class="btn-secondary" data-account-action="export-csv">
-          Export CSV
-        </button>
+      <h3 class="modal-section-title">Backup &amp; Restore</h3>
+      <div class="settings-form-stack">
+        <div class="export-controls-row">
+          <select
+            id="export-range-select"
+            class="text-input export-select"
+            aria-label="CSV export date range"
+          >
+            <option value="this_month" ${selectedRange === "this_month" ? "selected" : ""}>This Month</option>
+            <option value="this_year" ${selectedRange === "this_year" ? "selected" : ""}>This Year</option>
+            <option value="all_time" ${selectedRange === "all_time" ? "selected" : ""}>All Time</option>
+          </select>
+          <button type="button" class="btn-secondary" data-account-action="export-csv">
+            Export CSV
+          </button>
+        </div>
+        ${jsonBackupSectionHtml}
       </div>
     </section>
 
+    <section>
+      <h3 class="modal-section-title">Change Password</h3>
+      ${changePasswordSectionHtml}
+    </section>
+
     ${buildAdminConsoleSectionHtml(userProfile)}
+
+    <section class="danger-zone-section">
+      <h3 class="modal-section-title">Danger Zone</h3>
+      ${dangerZoneSectionHtml}
+    </section>
 
     <section>
       <button type="button" class="btn-logout" data-account-action="logout">
@@ -2324,6 +2476,7 @@ function openAccountModal() {
 
 function closeAccountModal() {
   appState.isAccountModalOpen = false;
+  appState.isConfirmingDeleteAccount = false;
   confirmDeleteUserId = null;
   if (accountModalBackdrop) {
     accountModalBackdrop.hidden = true;
@@ -2527,6 +2680,9 @@ function bindGlobalShellEvents() {
   });
 
   document.getElementById("btn-demo-register")?.addEventListener("click", () => {
+    appState.pendingDemoSeedHabits = demoSandbox.isActive()
+      ? demoSandbox.getSeedHabitDefinitions()
+      : null;
     performLogout("", "register");
   });
 
@@ -2561,10 +2717,31 @@ function bindGlobalShellEvents() {
     }
   });
 
-  accountModalBody?.addEventListener("change", (event) => {
+  accountModalBody?.addEventListener("change", async (event) => {
     const rangeSelect = event.target.closest("#export-range-select");
     if (rangeSelect) {
       appState.selectedExportRange = rangeSelect.value;
+      return;
+    }
+
+    const importFileInput = event.target.closest("#import-json-file-input");
+    if (importFileInput && importFileInput.files && importFileInput.files[0]) {
+      const selectedFile = importFileInput.files[0];
+      importFileInput.value = "";
+      try {
+        const rawText = await selectedFile.text();
+        const parsedBackup = JSON.parse(rawText);
+        const result = await api.importJsonBackup(parsedBackup);
+        showToast(result.detail || "JSON backup imported.");
+        await refreshActiveView();
+      } catch (error) {
+        showToast(
+          error instanceof SyntaxError
+            ? "Invalid JSON file. Please select a valid FazzTracker backup."
+            : error.message || "Could not import JSON backup.",
+          true
+        );
+      }
     }
   });
 
@@ -2646,6 +2823,49 @@ function bindGlobalShellEvents() {
       return;
     }
 
+    if (accountAction === "export-json" && appState.currentUser) {
+      actionTarget.disabled = true;
+      const originalLabel = actionTarget.textContent;
+      actionTarget.textContent = "Exporting...";
+      try {
+        const { blob, filename } = await api.downloadJsonBackup();
+        const downloadUrl = window.URL.createObjectURL(blob);
+        const downloadLink = document.createElement("a");
+        downloadLink.href = downloadUrl;
+        downloadLink.download = filename;
+        document.body.appendChild(downloadLink);
+        downloadLink.click();
+        downloadLink.remove();
+        window.URL.revokeObjectURL(downloadUrl);
+        showToast(`Exported ${filename}.`);
+      } catch (error) {
+        if (appState.currentUser) {
+          showToast(error.message || "Could not export JSON backup.", true);
+        }
+      } finally {
+        actionTarget.disabled = false;
+        actionTarget.textContent = originalLabel;
+      }
+      return;
+    }
+
+    if (accountAction === "trigger-import-json" && appState.currentUser) {
+      document.getElementById("import-json-file-input")?.click();
+      return;
+    }
+
+    if (accountAction === "prompt-delete-account" && appState.currentUser) {
+      appState.isConfirmingDeleteAccount = true;
+      accountModalBody.innerHTML = buildAccountModalHtml(appState.currentUser);
+      return;
+    }
+
+    if (accountAction === "cancel-delete-account" && appState.currentUser) {
+      appState.isConfirmingDeleteAccount = false;
+      accountModalBody.innerHTML = buildAccountModalHtml(appState.currentUser);
+      return;
+    }
+
     if (accountAction === "prompt-delete-user" && appState.currentUser?.is_admin) {
       confirmDeleteUserId = Number(actionTarget.dataset.userId);
       const adminSection = document.getElementById("admin-console-section");
@@ -2703,24 +2923,79 @@ function bindGlobalShellEvents() {
 
   accountModalBody?.addEventListener("submit", async (event) => {
     const preferencesForm = event.target.closest("#account-preferences-form");
-    if (!preferencesForm) {
+    if (preferencesForm) {
+      event.preventDefault();
+      const formData = new FormData(preferencesForm);
+      const nextName = String(formData.get("name") || "").trim();
+      const nextCutoff = Number(formData.get("day_cutoff_hour") || 0);
+      if (!nextName) {
+        showToast("Display name cannot be empty.", true);
+        return;
+      }
+      try {
+        const updatedUser = await api.updateProfile({
+          name: nextName,
+          day_cutoff_hour: nextCutoff,
+        });
+        appState.currentUser = updatedUser;
+        appState.selectedDate = getTodayIsoDate(updatedUser.day_cutoff_hour);
+        syncNavigationChrome();
+        accountModalBody.innerHTML = buildAccountModalHtml(updatedUser);
+        await refreshActiveView();
+        showToast("Profile updated.");
+      } catch (error) {
+        showToast(error.message || "Could not update profile.", true);
+      }
       return;
     }
-    event.preventDefault();
-    const formData = new FormData(preferencesForm);
-    const nextName = String(formData.get("name") || "").trim();
-    if (!nextName) {
-      showToast("Display name cannot be empty.", true);
+
+    const changePwdForm = event.target.closest("#account-change-password-form");
+    if (changePwdForm) {
+      event.preventDefault();
+      const formData = new FormData(changePwdForm);
+      const currentPassword = String(formData.get("current_password") || "");
+      const newPassword = String(formData.get("new_password") || "");
+      const submitBtn = changePwdForm.querySelector('button[type="submit"]');
+      if (submitBtn) {
+        submitBtn.disabled = true;
+      }
+      try {
+        await api.changePassword({
+          current_password: currentPassword,
+          new_password: newPassword,
+        });
+        changePwdForm.reset();
+        showToast("Password updated.");
+      } catch (error) {
+        showToast(error.message || "Could not update password.", true);
+      } finally {
+        if (submitBtn) {
+          submitBtn.disabled = false;
+        }
+      }
       return;
     }
-    try {
-      const updatedUser = await api.updatePreferences({ name: nextName });
-      appState.currentUser = updatedUser;
-      syncNavigationChrome();
-      accountModalBody.innerHTML = buildAccountModalHtml(updatedUser);
-      showToast("Profile updated.");
-    } catch (error) {
-      showToast(error.message || "Could not update profile.", true);
+
+    const deleteAccountForm = event.target.closest("#account-delete-form");
+    if (deleteAccountForm) {
+      event.preventDefault();
+      const formData = new FormData(deleteAccountForm);
+      const passwordValue = String(formData.get("password") || "");
+      const submitBtn = deleteAccountForm.querySelector('button[type="submit"]');
+      if (submitBtn) {
+        submitBtn.disabled = true;
+      }
+      try {
+        await api.deleteAccount({ password: passwordValue });
+        appState.isConfirmingDeleteAccount = false;
+        closeAccountModal();
+        performLogout("Account permanently deleted.");
+      } catch (error) {
+        if (submitBtn) {
+          submitBtn.disabled = false;
+        }
+        showToast(error.message || "Could not delete account.", true);
+      }
     }
   });
 

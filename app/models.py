@@ -42,6 +42,12 @@ class User(Base):
         default="Asia/Jakarta",
         server_default="Asia/Jakarta",
     )
+    day_cutoff_hour: Mapped[int] = mapped_column(
+        Integer,
+        nullable=False,
+        default=0,
+        server_default="0",
+    )
     is_admin: Mapped[bool] = mapped_column(
         Boolean,
         nullable=False,

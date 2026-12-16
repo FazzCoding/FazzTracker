@@ -26,7 +26,17 @@ from app.config import settings  # noqa: E402
 from app.database import Base, get_db  # noqa: E402
 from app.main import app  # noqa: E402
 from app.models import User  # noqa: E402
+from app.services.rate_limit import auth_rate_limiter  # noqa: E402
 from app.services.security import create_access_token, hash_password  # noqa: E402
+
+
+@pytest.fixture(autouse=True)
+def _reset_rate_limiter() -> Generator[None, None, None]:
+    auth_rate_limiter.enabled = False
+    auth_rate_limiter.reset()
+    yield
+    auth_rate_limiter.enabled = False
+    auth_rate_limiter.reset()
 
 
 @pytest.fixture()

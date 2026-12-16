@@ -1,4 +1,4 @@
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 DEFAULT_TIMEZONE_NAME = "Asia/Jakarta"
@@ -23,9 +23,19 @@ def is_valid_iana_timezone(timezone_name: str) -> bool:
         return False
 
 
-def get_user_today(timezone_name: str | None) -> date:
+def get_user_today(
+    timezone_name: str | None,
+    day_cutoff_hour: int = 0,
+    now_utc: datetime | None = None,
+) -> date:
     user_tz = resolve_zoneinfo(timezone_name)
-    return datetime.now(user_tz).date()
+    current_local = (
+        now_utc.astimezone(user_tz) if now_utc is not None else datetime.now(user_tz)
+    )
+    clamped_cutoff = max(0, min(4, int(day_cutoff_hour or 0)))
+    if clamped_cutoff > 0 and current_local.hour < clamped_cutoff:
+        return (current_local - timedelta(days=1)).date()
+    return current_local.date()
 
 
 def datetime_to_user_date(timestamp: datetime, timezone_name: str | None) -> date:

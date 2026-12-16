@@ -62,8 +62,17 @@ export function parseLocalIsoDate(dateString) {
   return new Date(yearPart, monthPart - 1, dayPart);
 }
 
-export function getTodayIsoDate() {
-  return formatLocalIsoDate(new Date());
+export function getTodayIsoDate(dayCutoffHour = null) {
+  const now = new Date();
+  const rawCutoff =
+    dayCutoffHour !== null && dayCutoffHour !== undefined
+      ? Number(dayCutoffHour)
+      : Number(appState?.currentUser?.day_cutoff_hour || 0);
+  const clampedCutoff = Math.max(0, Math.min(4, Number.isFinite(rawCutoff) ? rawCutoff : 0));
+  if (clampedCutoff > 0 && now.getHours() < clampedCutoff) {
+    now.setDate(now.getDate() - 1);
+  }
+  return formatLocalIsoDate(now);
 }
 
 export function addDaysToIsoDate(dateString, dayOffset) {
@@ -436,4 +445,6 @@ export const appState = {
   editTargetUnit: "",
   isModalOpen: false,
   isAccountModalOpen: false,
+  pendingDemoSeedHabits: null,
+  isConfirmingDeleteAccount: false,
 };

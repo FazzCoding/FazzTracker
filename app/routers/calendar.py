@@ -203,7 +203,7 @@ def get_year_calendar(
     current_user: User = Depends(get_current_user),
 ) -> YearCalendarResponse:
     _validate_year_month(year)
-    user_today = get_user_today(current_user.timezone)
+    user_today = get_user_today(current_user.timezone, current_user.day_cutoff_hour)
     all_habits, habit_rules, _ = _fetch_all_user_habits_and_rules(db, current_user)
     active_habits_count = sum(
         1 for habit in all_habits if not habit.is_archived and habit.is_active
@@ -241,7 +241,7 @@ def get_month_calendar(
     current_user: User = Depends(get_current_user),
 ) -> MonthCalendarResponse:
     _validate_year_month(year, month)
-    user_today = get_user_today(current_user.timezone)
+    user_today = get_user_today(current_user.timezone, current_user.day_cutoff_hour)
     all_habits, habit_rules, _ = _fetch_all_user_habits_and_rules(db, current_user)
     active_habits_count = sum(
         1 for habit in all_habits if not habit.is_archived and habit.is_active
@@ -301,7 +301,7 @@ def get_week_calendar(
     current_user: User = Depends(get_current_user),
 ) -> WeekCalendarResponse:
     target_date = _parse_iso_date(date_str)
-    user_today = get_user_today(current_user.timezone)
+    user_today = get_user_today(current_user.timezone, current_user.day_cutoff_hour)
     week_start, week_end, week_dates = get_week_bounds(target_date)
 
     all_habits, _, rule_by_id = _fetch_all_user_habits_and_rules(db, current_user)
@@ -437,7 +437,7 @@ def get_day_calendar(
     current_user: User = Depends(get_current_user),
 ) -> DayCalendarResponse:
     target_date = _parse_iso_date(date_str)
-    user_today = get_user_today(current_user.timezone)
+    user_today = get_user_today(current_user.timezone, current_user.day_cutoff_hour)
     is_today = target_date == user_today
 
     all_habits, habit_rules, rule_by_id = _fetch_all_user_habits_and_rules(db, current_user)
@@ -674,7 +674,7 @@ def upsert_habit_log(
         payload,
     )
 
-    user_today = get_user_today(current_user.timezone)
+    user_today = get_user_today(current_user.timezone, current_user.day_cutoff_hour)
     if not current_user.is_admin and payload.log_date != user_today:
         if (
             next_completed != prev_completed
@@ -795,7 +795,7 @@ def upsert_daily_checkin(
 ) -> DailyCheckinRead:
     assert_not_demo_write(current_user)
     target_date = _parse_iso_date(date_str)
-    user_today = get_user_today(current_user.timezone)
+    user_today = get_user_today(current_user.timezone, current_user.day_cutoff_hour)
 
     if not current_user.is_admin and target_date > user_today:
         raise HTTPException(

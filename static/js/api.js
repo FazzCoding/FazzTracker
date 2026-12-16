@@ -134,6 +134,30 @@ export const api = {
     });
   },
 
+  async updateProfile(payload) {
+    if (demoSandbox.isActive()) {
+      return demoSandbox.updatePreferences(payload);
+    }
+    return requestJson("/api/auth/me", {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    });
+  },
+
+  changePassword(payload) {
+    return requestJson("/api/auth/change-password", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+  },
+
+  deleteAccount(payload) {
+    return requestJson("/api/auth/me", {
+      method: "DELETE",
+      body: JSON.stringify(payload),
+    });
+  },
+
   getAdminUsers() {
     return requestJson("/api/admin/users");
   },
@@ -345,5 +369,50 @@ export const api = {
     const filename = filenameMatch ? filenameMatch[1] : "fazztracker-export.csv";
     const blob = await response.blob();
     return { blob, filename };
+  },
+
+  async downloadJsonBackup() {
+    const activeToken = getAuthToken();
+    const headers = {};
+    if (activeToken) {
+      headers.Authorization = `Bearer ${activeToken}`;
+    }
+
+    const response = await fetch("/api/export/json", {
+      method: "GET",
+      headers,
+    });
+
+    if (!response.ok) {
+      let errorMessage = `JSON export failed (${response.status})`;
+      try {
+        const errorPayload = await response.json();
+        if (typeof errorPayload.detail === "string") {
+          errorMessage = errorPayload.detail;
+        }
+      } catch {
+        // Keep fallback error message.
+      }
+      if (response.status === 401) {
+        clearAuthToken();
+        if (typeof unauthorizedCallback === "function") {
+          unauthorizedCallback(errorMessage);
+        }
+      }
+      throw new Error(errorMessage);
+    }
+
+    const disposition = response.headers.get("Content-Disposition") || "";
+    const filenameMatch = disposition.match(/filename="([^"]+)"/i);
+    const filename = filenameMatch ? filenameMatch[1] : "fazztracker-backup.json";
+    const blob = await response.blob();
+    return { blob, filename };
+  },
+
+  importJsonBackup(backupPayload) {
+    return requestJson("/api/import/json", {
+      method: "POST",
+      body: JSON.stringify(backupPayload),
+    });
   },
 };

@@ -266,11 +266,11 @@ def update_habit(
     if "is_archived" in payload.model_fields_set and payload.is_archived is not None:
         habit.is_archived = payload.is_archived
         habit.is_active = not payload.is_archived
-        habit.archived_at = get_user_today(current_user.timezone) if payload.is_archived else None
+        habit.archived_at = get_user_today(current_user.timezone, current_user.day_cutoff_hour) if payload.is_archived else None
     elif "is_active" in payload.model_fields_set and payload.is_active is not None:
         habit.is_active = payload.is_active
         habit.is_archived = not payload.is_active
-        habit.archived_at = None if payload.is_active else get_user_today(current_user.timezone)
+        habit.archived_at = None if payload.is_active else get_user_today(current_user.timezone, current_user.day_cutoff_hour)
 
     db.commit()
     db.refresh(habit)
@@ -287,7 +287,7 @@ def archive_habit(
     habit = _get_owned_habit_or_404(db, habit_id, current_user.id)
     habit.is_archived = True
     habit.is_active = False
-    habit.archived_at = get_user_today(current_user.timezone)
+    habit.archived_at = get_user_today(current_user.timezone, current_user.day_cutoff_hour)
     db.commit()
     db.refresh(habit)
     return habit

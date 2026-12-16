@@ -1,6 +1,25 @@
 export function renderAuthView(containerElement, authContext, handlers) {
-  const { activeTab, isSubmitting } = authContext;
+  const { activeTab, isSubmitting, demoSeedHabitsCount = 0 } = authContext;
   const isRegisterMode = activeTab === "register";
+
+  const carryOverCheckboxHtml =
+    isRegisterMode && demoSeedHabitsCount > 0
+      ? `
+        <label class="auth-carryover-label">
+          <input
+            type="checkbox"
+            name="carry_over_demo"
+            class="habit-checkbox"
+            value="1"
+            checked
+            ${isSubmitting ? "disabled" : ""}
+          >
+          <span class="auth-carryover-text">
+            Carry over my Demo habit list (${demoSeedHabitsCount} habit${demoSeedHabitsCount === 1 ? "" : "s"} &mdash; starts fresh at 0 progress)
+          </span>
+        </label>
+      `
+      : "";
 
   const nameFieldHtml = isRegisterMode
     ? `
@@ -88,6 +107,7 @@ export function renderAuthView(containerElement, authContext, handlers) {
               ${isSubmitting ? "disabled" : ""}
             >
           </div>
+          ${carryOverCheckboxHtml}
           <button
             type="submit"
             class="btn-primary auth-submit-btn"
@@ -145,6 +165,7 @@ export function renderAuthView(containerElement, authContext, handlers) {
         name: nameValue,
         email: emailValue,
         password: passwordValue,
+        carryOverDemoHabits: Boolean(formData.get("carry_over_demo")),
       });
     } else {
       handlers.onLogin({

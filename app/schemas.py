@@ -83,6 +83,7 @@ class UserProfileRead(BaseModel):
     auth_provider: str
     theme: str
     timezone: str
+    day_cutoff_hour: int = 0
     is_admin: bool = False
     is_demo: bool = False
 
@@ -95,10 +96,39 @@ class UserProfileRead(BaseModel):
         return self
 
 
+class SeedHabitInput(BaseModel):
+    name: str = Field(..., min_length=1, max_length=160)
+    category: Optional[str] = Field(default=None, max_length=80)
+    routine_group: RoutineGroup = "anytime"
+    sort_order: Optional[int] = Field(default=None, ge=0, le=100000)
+    target_value: int = Field(default=1, ge=1, le=999)
+    target_unit: Optional[str] = Field(default=None, max_length=32)
+    schedule_days: list[int] = Field(default_factory=lambda: list(DEFAULT_SCHEDULE_DAYS))
+
+    @field_validator("name")
+    @classmethod
+    def validate_name(cls, raw_name: str) -> str:
+        cleaned = raw_name.strip()
+        if not cleaned:
+            raise ValueError("Habit name cannot be blank.")
+        return cleaned
+
+    @field_validator("category", "target_unit")
+    @classmethod
+    def validate_optional_text_fields(cls, raw_text: Optional[str]) -> Optional[str]:
+        return _normalize_optional_text(raw_text)
+
+    @field_validator("schedule_days")
+    @classmethod
+    def validate_schedule_days(cls, raw_days: list[int]) -> list[int]:
+        return _validate_schedule_days_list(raw_days)
+
+
 class AuthRegisterRequest(BaseModel):
     name: str = Field(..., min_length=1, max_length=120)
     email: EmailStr
     password: str = Field(..., min_length=8, max_length=72)
+    seed_habits: Optional[list[SeedHabitInput]] = Field(default=None, max_length=30)
 
     @field_validator("name")
     @classmethod
@@ -141,6 +171,14 @@ class UserPreferencesUpdate(BaseModel):
     name: Optional[str] = Field(default=None, max_length=120)
     theme: Optional[ThemeKey] = Field(default=None)
     timezone: Optional[str] = Field(default=None, max_length=64)
+    day_cutoff_hour: Optional[int] = Field(default=None, ge=0, le=4)
+
+    @field_validator("day_cutoff_hour", mode="before")
+    @classmethod
+    def reject_boolean_cutoff(cls, raw_cutoff: object) -> object:
+        if isinstance(raw_cutoff, bool):
+            raise ValueError("day_cutoff_hour must be an integer between 0 and 4.")
+        return raw_cutoff
 
     @field_validator("name")
     @classmethod
@@ -161,6 +199,90 @@ class UserPreferencesUpdate(BaseModel):
         if not is_valid_iana_timezone(cleaned):
             raise ValueError(f"Invalid IANA timezone '{raw_timezone}'.")
         return cleaned
+
+
+class ChangePasswordRequest(BaseModel):
+    current_password: str = Field(..., min_length=1, max_length=128)
+    new_password: str = Field(..., min_length=8, max_length=72)
+
+    @field_validator("new_password")
+    @classmethod
+    def validate_new_password_bytes(cls, raw_password: str) -> str:
+        if len(raw_password.encode("utf-8")) > 72:
+            raise ValueError("Password cannot exceed 72 UTF-8 bytes.")
+        return raw_password
+
+
+class DeleteAccountRequest(BaseModel):
+    password: str = Field(..., min_length=1, max_length=128)
+
+
+class BackupUserSettings(BaseModel):
+    theme: Optional[ThemeKey] = None
+    timezone: Optional[str] = Field(default=None, max_length=64)
+    day_cutoff_hour: Optional[int] = Field(default=None, ge=0, le=4)
+
+
+class BackupHabitItem(BaseModel):
+    id: Optional[int] = None
+    name: str = Field(..., min_length=1, max_length=160)
+    category: Optional[str] = Field(default=None, max_length=80)
+    routine_group: RoutineGroup = "anytime"
+    sort_order: int = Field(default=0, ge=0, le=100000)
+    target_value: int = Field(default=1, ge=1, le=999)
+    target_unit: Optional[str] = Field(default=None, max_length=32)
+    schedule_days: list[int] = Field(default_factory=lambda: list(DEFAULT_SCHEDULE_DAYS))
+    is_active: bool = True
+    is_archived: bool = False
+    archived_at: Optional[date] = None
+
+    @field_validator("name")
+    @classmethod
+    def validate_backup_habit_name(cls, raw_name: str) -> str:
+        cleaned = raw_name.strip()
+        if not cleaned:
+            raise ValueError("Habit name cannot be blank.")
+        return cleaned
+
+    @field_validator("schedule_days", mode="before")
+    @classmethod
+    def validate_backup_schedule_days(cls, raw_days: str | list[int]) -> list[int]:
+        return parse_schedule_days_string(raw_days)
+
+
+class BackupLogItem(BaseModel):
+    habit_id: Optional[int] = None
+    habit_name: Optional[str] = Field(default=None, max_length=160)
+    habit_routine_group: Optional[RoutineGroup] = None
+    log_date: date
+    completed: bool = False
+    progress_value: int = Field(default=0, ge=0, le=99999)
+    is_skipped: bool = False
+    doc_link: Optional[str] = Field(default=None, max_length=500)
+    note: Optional[str] = Field(default=None, max_length=2000)
+
+
+class BackupCheckinItem(BaseModel):
+    checkin_date: date
+    mood: Optional[int] = Field(default=None, ge=1, le=5)
+    energy: Optional[int] = Field(default=None, ge=1, le=5)
+
+
+class JsonBackupPayload(BaseModel):
+    version: int = Field(default=1, ge=1, le=10)
+    exported_at: Optional[str] = None
+    user_settings: Optional[BackupUserSettings] = None
+    habits: list[BackupHabitItem] = Field(default_factory=list, max_length=500)
+    logs: list[BackupLogItem] = Field(default_factory=list, max_length=50000)
+    daily_checkins: list[BackupCheckinItem] = Field(default_factory=list, max_length=5000)
+
+
+class JsonImportResponse(BaseModel):
+    habits_created: int
+    habits_matched: int
+    logs_upserted: int
+    checkins_upserted: int
+    detail: str
 
 
 class HabitCreate(BaseModel):

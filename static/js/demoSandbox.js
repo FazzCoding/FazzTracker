@@ -142,7 +142,28 @@ function formatDateInTimezone(dateInstance, timezoneName) {
 }
 
 function getSandboxTodayIso() {
-  return formatDateInTimezone(new Date(), sandboxStore?.user?.timezone || "Asia/Jakarta");
+  const tz = sandboxStore?.user?.timezone || "Asia/Jakarta";
+  const cutoff = Math.max(0, Math.min(4, Number(sandboxStore?.user?.day_cutoff_hour || 0)));
+  const now = new Date();
+  let todayIso = formatDateInTimezone(now, tz);
+  if (cutoff > 0) {
+    try {
+      const hourParts = new Intl.DateTimeFormat("en-GB", {
+        timeZone: tz,
+        hour: "2-digit",
+        hourCycle: "h23",
+      }).formatToParts(now);
+      const localHour = Number(hourParts.find((part) => part.type === "hour")?.value ?? 24);
+      if (Number.isFinite(localHour) && localHour < cutoff) {
+        todayIso = addDaysToIsoDate(todayIso, -1);
+      }
+    } catch {
+      if (now.getHours() < cutoff) {
+        todayIso = addDaysToIsoDate(todayIso, -1);
+      }
+    }
+  }
+  return todayIso;
 }
 
 function timestampToUserIsoDate(isoTimestamp, timezoneName) {
@@ -755,6 +776,24 @@ export const demoSandbox = {
     sandboxStore = null;
   },
 
+  getSeedHabitDefinitions() {
+    if (!sandboxStore) {
+      return [];
+    }
+    return getOrderedHabits(sandboxStore)
+      .filter((habit) => !habit.is_archived && habit.is_active)
+      .slice(0, 30)
+      .map((habit, index) => ({
+        name: habit.name,
+        category: habit.category || null,
+        routine_group: normalizeRoutineGroup(habit.routine_group),
+        schedule_days: [...habit.schedule_days],
+        target_value: Math.max(1, Number(habit.target_value) || 1),
+        target_unit: habit.target_unit || null,
+        sort_order: Number.isInteger(habit.sort_order) ? habit.sort_order : index,
+      }));
+  },
+
   getMe() {
     const store = requireInitializedStore();
     return deepCloneJson(store.user);
@@ -781,6 +820,13 @@ export const demoSandbox = {
         throw new Error(`Invalid IANA timezone '${payload.timezone}'.`);
       }
       store.user.timezone = cleanedTz;
+    }
+    if (payload.day_cutoff_hour !== undefined && payload.day_cutoff_hour !== null) {
+      const cutoffVal = Number(payload.day_cutoff_hour);
+      if (!Number.isInteger(cutoffVal) || cutoffVal < 0 || cutoffVal > 4) {
+        throw new Error("Day cutoff hour must be between 0 and 4.");
+      }
+      store.user.day_cutoff_hour = cutoffVal;
     }
     return deepCloneJson(store.user);
   },
